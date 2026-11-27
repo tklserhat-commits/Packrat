@@ -40,4 +40,10 @@
     <string name="about_text">Öffnet .mcpack, .mcworld, .mcaddon und .mctemplate und gibt sie an Minecraft weiter.</string>
     <string name="mc_refused">Minecraft hat die Datei nicht angenommen – versuche Teilen</string>
     <string name="open_with">Öffnen mit</string>
+    <string name="delete">Löschen</string>
+    <string name="delete_title">Datei löschen?</string>
+    <string name="delete_msg">„%1$s“ (%2$s) wird endgültig gelöscht. Das lässt sich nicht rückgängig machen.</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="deleted">Gelöscht</string>
+    <string name="delete_failed">Löschen fehlgeschlagen. Wähle den Ordner in den Einstellungen erneut, damit Packrat Schreibzugriff bekommt.</string>
 </resources>

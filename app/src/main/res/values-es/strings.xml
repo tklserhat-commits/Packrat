@@ -40,4 +40,10 @@
     <string name="about_text">Abre archivos .mcpack, .mcworld, .mcaddon y .mctemplate y los envía a Minecraft.</string>
     <string name="mc_refused">Minecraft no aceptó el archivo – prueba a compartirlo</string>
     <string name="open_with">Abrir con</string>
+    <string name="delete">Eliminar</string>
+    <string name="delete_title">¿Eliminar archivo?</string>
+    <string name="delete_msg">«%1$s» (%2$s) se eliminará de forma permanente. No se puede deshacer.</string>
+    <string name="cancel">Cancelar</string>
+    <string name="deleted">Eliminado</string>
+    <string name="delete_failed">No se pudo eliminar. Vuelve a elegir la carpeta en Ajustes para dar acceso de escritura a Packrat.</string>
 </resources>

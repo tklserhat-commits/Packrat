@@ -41,4 +41,10 @@
     <string name="mc_refused">Minecraft didn’t accept the file – try sharing</string>
     <string name="open_with">Open with</string>
     <string name="disclaimer">Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</string>
+    <string name="delete">Delete</string>
+    <string name="delete_title">Delete file?</string>
+    <string name="delete_msg">“%1$s” (%2$s) will be permanently deleted. This can’t be undone.</string>
+    <string name="cancel">Cancel</string>
+    <string name="deleted">Deleted</string>
+    <string name="delete_failed">Couldn’t delete. Choose the folder again in Settings so Packrat gets write access.</string>
 </resources>

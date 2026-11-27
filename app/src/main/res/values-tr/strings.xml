@@ -40,4 +40,10 @@
     <string name="about_text">.mcpack, .mcworld, .mcaddon ve .mctemplate dosyalarını açar ve Minecraft’a iletir.</string>
     <string name="mc_refused">Minecraft dosyayı kabul etmedi – paylaşmayı dene</string>
     <string name="open_with">Birlikte aç</string>
+    <string name="delete">Sil</string>
+    <string name="delete_title">Dosya silinsin mi?</string>
+    <string name="delete_msg">“%1$s” (%2$s) kalıcı olarak silinecek. Bu geri alınamaz.</string>
+    <string name="cancel">İptal</string>
+    <string name="deleted">Silindi</string>
+    <string name="delete_failed">Silinemedi. Packrat’e yazma izni vermek için Ayarlar’dan klasörü yeniden seçin.</string>
 </resources>

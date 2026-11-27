@@ -20,6 +20,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.DocumentsContract
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -207,9 +208,23 @@ fun App(s: Settings) {
         }
     }
 
-    val treeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    val treeContract = remember {
+        object : ActivityResultContracts.OpenDocumentTree() {
+            override fun createIntent(context: Context, input: Uri?): Intent =
+                super.createIntent(context, input).addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                )
+        }
+    }
+    val treeLauncher = rememberLauncherForActivityResult(treeContract) { uri ->
         if (uri != null) {
-            try { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            try {
+                ctx.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            } catch (_: Exception) {
+                try { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            }
             prefs.edit().putString("tree", uri.toString()).apply()
             treeUri = uri.toString()
             load { scanTree(ctx, uri) }
@@ -223,6 +238,32 @@ fun App(s: Settings) {
     }
     LaunchedEffect(Unit) {
         treeUri?.let { u -> load { scanTree(ctx, Uri.parse(u)) } }
+    }
+
+    var toDelete by remember { mutableStateOf<Pack?>(null) }
+    toDelete?.let { p ->
+        AlertDialog(
+            onDismissRequest = { toDelete = null },
+            title = { Text(stringResource(R.string.delete_title)) },
+            text = { Text(stringResource(R.string.delete_msg, p.name, p.file)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    toDelete = null
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            try { DocumentsContract.deleteDocument(ctx.contentResolver, p.uri) } catch (_: Exception) { false }
+                        }
+                        if (ok) {
+                            packs = packs.filter { it.uri != p.uri }
+                            android.widget.Toast.makeText(ctx, R.string.deleted, android.widget.Toast.LENGTH_SHORT).show()
+                        } else {
+                            android.widget.Toast.makeText(ctx, R.string.delete_failed, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { toDelete = null }) { Text(stringResource(R.string.cancel)) } }
+        )
     }
 
     val cmp: Comparator<Pack> =
@@ -308,7 +349,7 @@ fun App(s: Settings) {
                                         modifier = Modifier.padding(top = 8.dp))
                                 }
                             }
-                            item(key = p.uri.toString()) { PackCard(p, s.previews) { openInMc(ctx, p.uri) } }
+                            item(key = p.uri.toString()) { PackCard(p, s.previews, { openInMc(ctx, p.uri) }, { toDelete = p }) }
                         }
                     }
                 }
@@ -426,7 +467,7 @@ fun SettingSwitch(title: String, sub: String, checked: Boolean, onChange: (Boole
 }
 
 @Composable
-fun PackCard(p: Pack, showPreview: Boolean, onInstall: () -> Unit) {
+fun PackCard(p: Pack, showPreview: Boolean, onInstall: () -> Unit, onDelete: () -> Unit) {
     ElevatedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -453,7 +494,12 @@ fun PackCard(p: Pack, showPreview: Boolean, onInstall: () -> Unit) {
                         overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.outline)
                 }
             }
-            FilledTonalButton(onClick = onInstall, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.install)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalButton(onClick = onInstall, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.install)) }
+                TextButton(onClick = onDelete) {
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                }
+            }
         }
     }
 }

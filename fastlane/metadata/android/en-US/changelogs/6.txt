@@ -1,1 +1,1 @@
-New: pull down to reload the file list.
+Pull down to reload the list. Files can be deleted directly in the app.
