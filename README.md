@@ -12,3 +12,7 @@ The APK ends up in `app/build/outputs/apk/debug/`.
 
 ## License
 GPL-3.0-only, see [LICENSE](LICENSE).
+
+## AI assistance
+
+This app was written largely with an AI assistant (Claude by Anthropic). The maintainer has not reviewed the source code line by line; it has only been tested by using the app on a real device. Please review the code yourself before relying on it, especially the file deletion feature.
