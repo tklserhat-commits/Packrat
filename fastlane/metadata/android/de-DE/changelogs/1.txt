@@ -1,0 +1,1 @@
+Erste Version als Packrat: neuer Name, GPL-3.0, bereit für F-Droid.

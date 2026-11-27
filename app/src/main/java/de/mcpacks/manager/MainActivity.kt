@@ -1,0 +1,556 @@
+// SPDX-License-Identifier: GPL-3.0-only
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package de.mcpacks.manager
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.util.Locale
+import java.util.zip.ZipInputStream
+
+const val MC = "com.mojang.minecraftpe"
+val EXT = setOf("mcpack", "mcworld", "mcaddon", "mctemplate")
+val KINDS = listOf("world", "resource", "behavior", "addon", "skin", "template", "other")
+val LANGS = listOf("de" to "Deutsch", "en" to "English", "es" to "Español", "fr" to "Français", "tr" to "Türkçe")
+
+data class Pack(
+    val uri: Uri, val file: String, val name: String, val kind: String,
+    val version: String, val size: Long, val icon: Bitmap?
+)
+
+fun emoji(k: String) = when (k) {
+    "world" -> "🌍"; "resource" -> "🎨"; "behavior" -> "⚙️"
+    "addon" -> "📦"; "skin" -> "👕"; "template" -> "📋"; else -> "📄"
+}
+
+fun kindRes(k: String) = when (k) {
+    "world" -> R.string.kind_world; "resource" -> R.string.kind_resource
+    "behavior" -> R.string.kind_behavior; "addon" -> R.string.kind_addon
+    "skin" -> R.string.kind_skin; "template" -> R.string.kind_template
+    else -> R.string.kind_other
+}
+
+class Settings(private val prefs: SharedPreferences) {
+    var theme by mutableStateOf(prefs.getInt("theme", 0))            // 0 System, 1 Hell, 2 Dunkel
+    var dynamic by mutableStateOf(prefs.getBoolean("dynamic", true))
+    var previews by mutableStateOf(prefs.getBoolean("previews", true))
+    var grouped by mutableStateOf(prefs.getBoolean("grouped", true))
+    var sortSize by mutableStateOf(prefs.getBoolean("sortSize", false))
+    var lang by mutableStateOf(prefs.getString("lang", "") ?: "")
+    fun save() {
+        prefs.edit().putInt("theme", theme).putBoolean("dynamic", dynamic)
+            .putBoolean("previews", previews).putBoolean("grouped", grouped)
+            .putBoolean("sortSize", sortSize).putString("lang", lang).apply()
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(base: Context) {
+        val lang = base.getSharedPreferences("p", Context.MODE_PRIVATE).getString("lang", "") ?: ""
+        if (lang.isEmpty()) { super.attachBaseContext(base); return }
+        val cfg = Configuration(base.resources.configuration)
+        cfg.setLocale(Locale(lang))
+        super.attachBaseContext(base.createConfigurationContext(cfg))
+    }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        val d = intent?.data
+        if (intent?.action == Intent.ACTION_VIEW && d != null) {
+            openInMc(this, d)
+            finish()
+            return
+        }
+        enableEdgeToEdge()
+        val s = Settings(getSharedPreferences("p", Context.MODE_PRIVATE))
+        setContent { AppTheme(s) { App(s) } }
+    }
+}
+
+@Composable
+fun AppTheme(s: Settings, content: @Composable () -> Unit) {
+    val dark = when (s.theme) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val scheme = when {
+        s.dynamic && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+        dark -> darkColorScheme()
+        else -> lightColorScheme()
+    }
+    SideEffect {
+        val w = (view.context as? Activity)?.window
+        if (w != null) WindowCompat.getInsetsController(w, view).isAppearanceLightStatusBars = !dark
+    }
+    MaterialTheme(colorScheme = scheme, content = content)
+}
+
+@Composable
+fun App(s: Settings) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { ctx.getSharedPreferences("p", Context.MODE_PRIVATE) }
+    var packs by remember { mutableStateOf<List<Pack>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var loaded by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf<String?>(null) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var treeUri by remember { mutableStateOf(prefs.getString("tree", null)) }
+
+    var fileUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var refreshing by remember { mutableStateOf(false) }
+    var pullOffset by remember { mutableFloatStateOf(0f) }
+    val threshold = with(LocalDensity.current) { 72.dp.toPx() }
+    val pullConn = remember(threshold) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (pullOffset > 0f && available.y < 0f) {
+                    val c = maxOf(available.y, -pullOffset)
+                    pullOffset += c
+                    return Offset(0f, c)
+                }
+                return Offset.Zero
+            }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.Drag && available.y > 0f && !refreshing) {
+                    pullOffset = minOf(pullOffset + available.y * 0.5f, threshold * 1.6f)
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (pullOffset >= threshold && !refreshing) refreshing = true
+                pullOffset = 0f
+                return Velocity.Zero
+            }
+        }
+    }
+
+    fun load(docs: () -> List<DocumentFile>) {
+        scope.launch {
+            loading = true
+            packs = withContext(Dispatchers.IO) { docs().map { parse(ctx, it) } }
+            loading = false; loaded = true
+        }
+    }
+
+    // Pull-to-refresh: liest Ordner bzw. zuletzt gewaehlte Dateien komplett neu ein
+    suspend fun refresh() {
+        val tree = treeUri
+        val docs: (() -> List<DocumentFile>)? = when {
+            tree != null -> ({ scanTree(ctx, Uri.parse(tree)) })
+            fileUris.isNotEmpty() -> ({ fileUris.mapNotNull { DocumentFile.fromSingleUri(ctx, it) } })
+            else -> null
+        }
+        if (docs != null) {
+            packs = withContext(Dispatchers.IO) { docs().map { parse(ctx, it) } }
+            loaded = true
+        }
+    }
+    LaunchedEffect(refreshing) {
+        if (refreshing) {
+            try { refresh() } finally { refreshing = false }
+        }
+    }
+
+    val treeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            prefs.edit().putString("tree", uri.toString()).apply()
+            treeUri = uri.toString()
+            load { scanTree(ctx, uri) }
+        }
+    }
+    val filesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            fileUris = uris
+            load { uris.mapNotNull { DocumentFile.fromSingleUri(ctx, it) } }
+        }
+    }
+    LaunchedEffect(Unit) {
+        treeUri?.let { u -> load { scanTree(ctx, Uri.parse(u)) } }
+    }
+
+    val cmp: Comparator<Pack> =
+        if (s.sortSize) compareByDescending<Pack> { it.size } else compareBy<Pack> { it.name.lowercase() }
+    val shown = packs
+        .filter { (filter == null || it.kind == filter) &&
+                (query.isBlank() || it.name.contains(query, true) || it.file.contains(query, true)) }
+        .let { l ->
+            if (s.grouped) l.sortedWith(compareBy<Pack> { KINDS.indexOf(it.kind) }.then(cmp)) else l.sortedWith(cmp)
+        }
+
+    if (showSettings) {
+        BackHandler { showSettings = false }
+        SettingsScreen(
+            s = s,
+            folder = treeUri?.let { Uri.decode(it).substringAfterLast(':') } ?: stringResource(R.string.not_selected),
+            onBack = { showSettings = false },
+            onPick = { treeLauncher.launch(null) },
+            onForget = {
+                prefs.edit().remove("tree").apply()
+                treeUri = null; packs = emptyList(); loaded = false
+            }
+        )
+    } else {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Packrat", fontWeight = FontWeight.Bold) },
+                    actions = {
+                        TextButton(onClick = { treeLauncher.launch(null) }) { Text("📁", fontSize = 20.sp) }
+                        TextButton(onClick = { filesLauncher.launch(arrayOf("*/*")) }) { Text("➕", fontSize = 20.sp) }
+                        TextButton(onClick = { showSettings = true }) { Text("⚙️", fontSize = 20.sp) }
+                    }
+                )
+            }
+        ) { pad ->
+            Column(Modifier.padding(pad).fillMaxSize()) {
+                if (packs.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = query, onValueChange = { query = it },
+                        placeholder = { Text(stringResource(R.string.search)) }, singleLine = true,
+                        shape = RoundedCornerShape(28.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+                    val present = KINDS.filter { k -> packs.any { it.kind == k } }
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item { FilterChip(filter == null, { filter = null }, { Text(stringResource(R.string.all_n, packs.size)) }) }
+                        items(present) { k ->
+                            FilterChip(filter == k, { filter = if (filter == k) null else k },
+                                { Text("${emoji(k)} ${stringResource(kindRes(k))} (${packs.count { it.kind == k }})") })
+                        }
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(pullConn)) {
+                when {
+                    loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                    packs.isEmpty() -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp), Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("📦", fontSize = 56.sp)
+                            Text(
+                                stringResource(if (loaded) R.string.no_files else R.string.pick_prompt),
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Button(onClick = { treeLauncher.launch(null) }) { Text(stringResource(R.string.choose_folder)) }
+                            OutlinedButton(onClick = { filesLauncher.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.choose_files)) }
+                        }
+                    }
+                    else -> LazyColumn(
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        var last = ""
+                        shown.forEach { p ->
+                            if (s.grouped && filter == null && p.kind != last) {
+                                last = p.kind
+                                val k = p.kind
+                                item(key = "h$k") {
+                                    Text("${emoji(k)}  ${stringResource(kindRes(k))}", style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(top = 8.dp))
+                                }
+                            }
+                            item(key = p.uri.toString()) { PackCard(p, s.previews) { openInMc(ctx, p.uri) } }
+                        }
+                    }
+                }
+                if (refreshing || pullOffset > 0f) {
+                    val size = 40.dp
+                    val sizePx = with(LocalDensity.current) { size.toPx() }
+                    Surface(
+                        shape = CircleShape, shadowElevation = 4.dp,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.align(Alignment.TopCenter).size(size)
+                            .offset { IntOffset(0, ((if (refreshing) threshold else pullOffset) - sizePx).toInt()) }
+                    ) {
+                        Box(Modifier.fillMaxSize(), Alignment.Center) {
+                            if (refreshing) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                            else CircularProgressIndicator(
+                                progress = { (pullOffset / threshold).coerceIn(0f, 1f) },
+                                modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp
+                            )
+                        }
+                    }
+                }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsScreen(s: Settings, folder: String, onBack: () -> Unit, onPick: () -> Unit, onForget: () -> Unit) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.settings), fontWeight = FontWeight.Bold) },
+                navigationIcon = { TextButton(onClick = onBack) { Text("←", fontSize = 24.sp) } }
+            )
+        }
+    ) { pad ->
+        Column(
+            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SectionTitle(stringResource(R.string.design))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(R.string.theme_system, R.string.theme_light, R.string.theme_dark).forEachIndexed { i, l ->
+                    FilterChip(s.theme == i, { s.theme = i; s.save() }, { Text(stringResource(l)) })
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 31) {
+                SettingSwitch(stringResource(R.string.dynamic), stringResource(R.string.dynamic_sub), s.dynamic) { s.dynamic = it; s.save() }
+            }
+
+            SectionTitle(stringResource(R.string.display))
+            SettingSwitch(stringResource(R.string.previews), stringResource(R.string.previews_sub), s.previews) { s.previews = it; s.save() }
+            SettingSwitch(stringResource(R.string.group), stringResource(R.string.group_sub), s.grouped) { s.grouped = it; s.save() }
+            Text(stringResource(R.string.sort), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(!s.sortSize, { s.sortSize = false; s.save() }, { Text(stringResource(R.string.sort_name)) })
+                FilterChip(s.sortSize, { s.sortSize = true; s.save() }, { Text(stringResource(R.string.sort_size)) })
+            }
+
+            SectionTitle(stringResource(R.string.folder))
+            Text(stringResource(R.string.current_folder, folder), style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = onPick) { Text(stringResource(R.string.change)) }
+                OutlinedButton(onClick = onForget) { Text(stringResource(R.string.forget)) }
+            }
+
+            SectionTitle(stringResource(R.string.language))
+            val act = LocalContext.current as? Activity
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { LangChip(s, "", stringResource(R.string.lang_system), act) }
+                items(LANGS) { (code, label) -> LangChip(s, code, label, act) }
+            }
+
+            SectionTitle(stringResource(R.string.about))
+            Text("Packrat 1.0", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                stringResource(R.string.about_text),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                stringResource(R.string.disclaimer),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline
+            )
+            Text(
+                "GPL-3.0",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline
+            )
+        }
+    }
+}
+
+@Composable
+fun LangChip(s: Settings, code: String, label: String, act: Activity?) {
+    FilterChip(s.lang == code, {
+        if (s.lang != code) { s.lang = code; s.save(); act?.recreate() }
+    }, { Text(label) })
+}
+
+@Composable
+fun SectionTitle(t: String) {
+    Text(t, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 16.dp))
+}
+
+@Composable
+fun SettingSwitch(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+fun PackCard(p: Pack, showPreview: Boolean, onInstall: () -> Unit) {
+    ElevatedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (showPreview && p.icon != null) {
+                    Image(
+                        bitmap = p.icon.asImageBitmap(), contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(60.dp).clip(RoundedCornerShape(10.dp))
+                    )
+                } else {
+                    Box(
+                        Modifier.size(46.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                        Alignment.Center
+                    ) { Text(emoji(p.kind), fontSize = 22.sp) }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val meta = listOfNotNull(
+                        if (p.version.isNotEmpty()) "v${p.version}" else null,
+                        String.format("%.1f MB", p.size / 1048576.0)
+                    ).joinToString(" · ")
+                    Text(meta, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(p.file, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.outline)
+                }
+            }
+            FilledTonalButton(onClick = onInstall, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.install)) }
+        }
+    }
+}
+
+fun scanTree(ctx: Context, uri: Uri): List<DocumentFile> {
+    val found = mutableListOf<DocumentFile>()
+    fun walk(dir: DocumentFile, depth: Int) {
+        for (f in dir.listFiles()) {
+            if (f.isDirectory && depth < 3) walk(f, depth + 1)
+            else if (f.isFile && (f.name ?: "").substringAfterLast('.', "").lowercase() in EXT) found.add(f)
+        }
+    }
+    try { DocumentFile.fromTreeUri(ctx, uri)?.let { walk(it, 0) } } catch (_: Exception) {}
+    return found
+}
+
+fun decodeIcon(b: ByteArray): Bitmap? {
+    if (b.size > 4_000_000) return null
+    return try {
+        val bmp = BitmapFactory.decodeByteArray(b, 0, b.size) ?: return null
+        val max = 192
+        if (bmp.width > max || bmp.height > max) {
+            val sc = max.toFloat() / maxOf(bmp.width, bmp.height)
+            Bitmap.createScaledBitmap(
+                bmp, (bmp.width * sc).toInt().coerceAtLeast(1), (bmp.height * sc).toInt().coerceAtLeast(1), true
+            )
+        } else bmp
+    } catch (_: Throwable) { null }
+}
+
+fun isIconName(n: String): Boolean {
+    val base = n.substringAfterLast('/').lowercase()
+    return base == "pack_icon.png" || base == "pack_icon.jpg" || base == "pack_icon.jpeg" || base.startsWith("world_icon.")
+}
+
+fun parse(ctx: Context, doc: DocumentFile): Pack {
+    val fileName = doc.name ?: ctx.getString(R.string.unknown)
+    val ext = fileName.substringAfterLast('.', "").lowercase()
+    var name = fileName.substringBeforeLast('.')
+    var version = ""
+    var icon: Bitmap? = null
+    var kind = when (ext) { "mcworld" -> "world"; "mcaddon" -> "addon"; "mctemplate" -> "template"; else -> "other" }
+    var gotManifest = false
+    try {
+        ZipInputStream(ctx.contentResolver.openInputStream(doc.uri)).use { zis ->
+            var e = zis.nextEntry
+            while (e != null) {
+                val n = e.name
+                if (ext == "mcworld" && n == "levelname.txt") {
+                    val t = zis.readBytes().toString(Charsets.UTF_8).trim()
+                    if (t.isNotEmpty()) name = t
+                } else if (ext == "mcpack" && !gotManifest &&
+                    (n == "manifest.json" || (n.count { it == '/' } == 1 && n.endsWith("/manifest.json")))) {
+                    gotManifest = true
+                    try {
+                        val j = JSONObject(zis.readBytes().toString(Charsets.UTF_8))
+                        val hdr = j.getJSONObject("header")
+                        val nm = hdr.optString("name", "")
+                        if (nm.isNotEmpty() && !nm.startsWith("pack.")) name = nm
+                        val v = hdr.optJSONArray("version")
+                        if (v != null) version = (0 until v.length()).joinToString(".") { v.get(it).toString() }
+                        val mods = j.optJSONArray("modules")
+                        val types = (0 until (mods?.length() ?: 0)).map { mods!!.getJSONObject(it).optString("type") }
+                        kind = when {
+                            "resources" in types -> "resource"
+                            "data" in types || "script" in types || "client_data" in types -> "behavior"
+                            "skin_pack" in types -> "skin"
+                            "world_template" in types -> "template"
+                            else -> "other"
+                        }
+                    } catch (_: Exception) {}
+                } else if (icon == null && n.count { it == '/' } <= 1 && isIconName(n)) {
+                    icon = decodeIcon(zis.readBytes())
+                }
+                zis.closeEntry()
+                e = zis.nextEntry
+            }
+        }
+    } catch (_: Exception) {}
+    return Pack(doc.uri, fileName, name, kind, version, doc.length(), icon)
+}
+
+fun openInMc(ctx: Context, uri: Uri) {
+    try {
+        ctx.startActivity(
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/octet-stream")
+                .setPackage(MC)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (e: Exception) {
+        Toast.makeText(ctx, ctx.getString(R.string.mc_refused), Toast.LENGTH_LONG).show()
+        ctx.startActivity(
+            Intent.createChooser(
+                Intent(Intent.ACTION_SEND).setType("application/octet-stream")
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), ctx.getString(R.string.open_with)
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+}

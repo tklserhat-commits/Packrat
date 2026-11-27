@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:label="Packrat"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:localeConfig="@xml/locales_config"
+        android:theme="@style/AppTheme">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:host="*"/>
+                <data android:mimeType="*/*"/>
+                <data android:pathPattern=".*\\.mcpack"/>
+                <data android:pathPattern=".*\\..*\\.mcpack"/>
+                <data android:pathPattern=".*\\.mcworld"/>
+                <data android:pathPattern=".*\\..*\\.mcworld"/>
+                <data android:pathPattern=".*\\.mcaddon"/>
+                <data android:pathPattern=".*\\..*\\.mcaddon"/>
+                <data android:pathPattern=".*\\.mctemplate"/>
+                <data android:pathPattern=".*\\..*\\.mctemplate"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -1,0 +1,14 @@
+Packrat findet deine .mcpack-, .mcworld-, .mcaddon- und .mctemplate-Dateien, sortiert sie nach Typ und übergibt sie mit einem Tipp an Minecraft Bedrock Edition.
+
+Funktionen:
+• Durchsucht deinen Download-Ordner und sortiert nach Welten, Ressourcenpaketen, Behavior Packs, Addons, Skins und Vorlagen
+• Zeigt Name, Version, Größe und Vorschaubild jedes Packs oder jeder Welt
+• Suche und Filter
+• Öffnet diese Dateitypen direkt aus jedem Dateimanager
+• Hell, Dunkel und dynamische Farben
+• Sprachen: English, Deutsch, Español, Français, Türkçe
+• Keine Werbung, kein Tracking, keine Internet-Berechtigung
+
+Packrat braucht keine besonderen Berechtigungen. Du wählst Ordner oder Dateien selbst aus.
+
+KEIN OFFIZIELLES MINECRAFT-PRODUKT. NICHT VON MOJANG ODER MICROSOFT GENEHMIGT ODER MIT IHNEN VERBUNDEN.

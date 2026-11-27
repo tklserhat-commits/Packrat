@@ -1,0 +1,1 @@
+Sort and install .mcpack, .mcworld and .mcaddon files for Minecraft
