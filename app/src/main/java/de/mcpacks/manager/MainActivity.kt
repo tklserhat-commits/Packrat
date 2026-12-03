@@ -535,6 +535,33 @@ fun isIconName(n: String): Boolean {
     return base == "pack_icon.png" || base == "pack_icon.jpg" || base == "pack_icon.jpeg" || base.startsWith("world_icon.")
 }
 
+// Sucht das Icon in beliebiger Ordnertiefe und in verschachtelten Packs (.mcaddon).
+// Das am weitesten oben liegende Bild gewinnt. Der Stream wird hier bewusst nicht geschlossen,
+// weil er bei verschachtelten Packs zum aeusseren Archiv gehoert.
+fun findIcon(zis: ZipInputStream, nesting: Int = 0): Pair<Int, Bitmap>? {
+    var best: Pair<Int, Bitmap>? = null
+    try {
+        var e = zis.nextEntry
+        while (e != null) {
+            val n = e.name
+            val ext = n.substringAfterLast('.', "").lowercase()
+            var hit: Pair<Int, Bitmap>? = null
+            if (!e.isDirectory && isIconName(n)) {
+                val rank = nesting * 100 + n.count { it == '/' }
+                if (best == null || rank < best!!.first) {
+                    decodeIcon(zis.readBytes())?.let { hit = rank to it }
+                }
+            } else if (nesting < 2 && (ext in EXT || ext == "zip")) {
+                hit = findIcon(ZipInputStream(zis), nesting + 1)
+            }
+            hit?.let { h -> if (best == null || h.first < best!!.first) best = h }
+            zis.closeEntry()
+            e = zis.nextEntry
+        }
+    } catch (_: Exception) {}
+    return best
+}
+
 fun parse(ctx: Context, doc: DocumentFile): Pack {
     val fileName = doc.name ?: ctx.getString(R.string.unknown)
     val ext = fileName.substringAfterLast('.', "").lowercase()
@@ -579,6 +606,11 @@ fun parse(ctx: Context, doc: DocumentFile): Pack {
             }
         }
     } catch (_: Exception) {}
+    if (icon == null) {
+        try {
+            ctx.contentResolver.openInputStream(doc.uri)?.use { icon = findIcon(ZipInputStream(it))?.second }
+        } catch (_: Exception) {}
+    }
     return Pack(doc.uri, fileName, name, kind, version, doc.length(), icon)
 }
 
