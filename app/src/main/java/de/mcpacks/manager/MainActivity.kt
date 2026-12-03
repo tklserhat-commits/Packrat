@@ -184,7 +184,7 @@ fun App(s: Settings) {
     fun load(docs: () -> List<DocumentFile>) {
         scope.launch {
             loading = true
-            packs = withContext(Dispatchers.IO) { docs().map { parse(ctx, it) } }
+            packs = withContext(Dispatchers.IO) { docs().map { cachedParse(ctx, it) } }
             loading = false; loaded = true
         }
     }
@@ -198,7 +198,7 @@ fun App(s: Settings) {
             else -> null
         }
         if (docs != null) {
-            packs = withContext(Dispatchers.IO) { docs().map { parse(ctx, it) } }
+            packs = withContext(Dispatchers.IO) { docs().map { cachedParse(ctx, it) } }
             loaded = true
         }
     }
@@ -562,6 +562,77 @@ fun findIcon(zis: ZipInputStream, nesting: Int = 0): Pair<Int, Bitmap>? {
     return best
 }
 
+// Vorschau fuer Skin-Packs ohne pack_icon: Kopf (plus Hutebene) des ersten Skins im Archiv.
+fun skinHead(ctx: Context, uri: Uri): Bitmap? {
+    try {
+        ctx.contentResolver.openInputStream(uri)?.use { input ->
+            val zis = ZipInputStream(input)
+            var e = zis.nextEntry
+            while (e != null) {
+                if (e.name.endsWith(".png", true)) {
+                    val b = zis.readBytes()
+                    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(b, 0, b.size, o)
+                    val w = o.outWidth
+                    if ((w == 64 || w == 128) && (o.outHeight == w || o.outHeight == w / 2)) {
+                        BitmapFactory.decodeByteArray(b, 0, b.size)?.let { return drawHead(it) }
+                    }
+                }
+                zis.closeEntry()
+                e = zis.nextEntry
+            }
+        }
+    } catch (_: Exception) {}
+    return null
+}
+
+fun drawHead(skin: Bitmap): Bitmap {
+    val u = skin.width / 64
+    val head = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(head)
+    val dst = android.graphics.Rect(0, 0, 192, 192)
+    canvas.drawBitmap(skin, android.graphics.Rect(8 * u, 8 * u, 16 * u, 16 * u), dst, null)
+    // Hutebene nur zeichnen, wenn sie durchsichtige Pixel hat (alte Skins fuellen sie sonst deckend)
+    val seeThrough = (40 * u until 48 * u).any { x -> (8 * u until 16 * u).any { y -> skin.getPixel(x, y) ushr 24 < 255 } }
+    if (seeThrough) canvas.drawBitmap(skin, android.graphics.Rect(40 * u, 8 * u, 48 * u, 16 * u), dst, null)
+    return head
+}
+
+// Zwischenspeicher: jede Datei wird nur neu gelesen, wenn sie neu ist oder sich geaendert hat.
+const val CACHE_VERSION = 1
+
+fun cachedParse(ctx: Context, doc: DocumentFile): Pack {
+    val size = doc.length()
+    val key = "$CACHE_VERSION|${doc.uri}|$size|${doc.lastModified()}"
+    val id = java.security.MessageDigest.getInstance("SHA-1").digest(key.toByteArray())
+        .joinToString("") { "%02x".format(it) }
+    val dir = java.io.File(ctx.cacheDir, "packs").apply { mkdirs() }
+    val meta = java.io.File(dir, "$id.json")
+    val img = java.io.File(dir, "$id.png")
+    try {
+        if (meta.exists()) {
+            val j = JSONObject(meta.readText())
+            val icon = if (j.getBoolean("icon")) BitmapFactory.decodeFile(img.path) else null
+            if (icon != null || !j.getBoolean("icon")) {
+                return Pack(doc.uri, j.getString("file"), j.getString("name"), j.getString("kind"),
+                    j.getString("version"), size, icon)
+            }
+        }
+    } catch (_: Exception) {}
+    val p = parse(ctx, doc)
+    try {
+        // Nicht speichern, wenn die Datei gerade nicht lesbar ist
+        ctx.contentResolver.openInputStream(doc.uri)?.use {
+            p.icon?.let { bmp -> img.outputStream().use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) } }
+            meta.writeText(
+                JSONObject().put("file", p.file).put("name", p.name).put("kind", p.kind)
+                    .put("version", p.version).put("icon", p.icon != null).toString()
+            )
+        }
+    } catch (_: Exception) {}
+    return p
+}
+
 fun parse(ctx: Context, doc: DocumentFile): Pack {
     val fileName = doc.name ?: ctx.getString(R.string.unknown)
     val ext = fileName.substringAfterLast('.', "").lowercase()
@@ -611,6 +682,7 @@ fun parse(ctx: Context, doc: DocumentFile): Pack {
             ctx.contentResolver.openInputStream(doc.uri)?.use { icon = findIcon(ZipInputStream(it))?.second }
         } catch (_: Exception) {}
     }
+    if (icon == null && kind == "skin") icon = skinHead(ctx, doc.uri)
     return Pack(doc.uri, fileName, name, kind, version, doc.length(), icon)
 }
 
