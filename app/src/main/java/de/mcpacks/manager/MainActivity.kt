@@ -60,6 +60,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import kotlin.math.sin
+import kotlin.math.min
+import kotlin.math.max
+import kotlin.math.floor
+import kotlin.math.cos
+import kotlin.math.ceil
+import kotlin.math.abs
+import org.json.JSONArray
 import java.util.Locale
 import java.util.zip.ZipInputStream
 
@@ -562,28 +570,248 @@ fun findIcon(zis: ZipInputStream, nesting: Int = 0): Pair<Int, Bitmap>? {
     return best
 }
 
-// Vorschau fuer Skin-Packs ohne pack_icon: Kopf (plus Hutebene) des ersten Skins im Archiv.
+// Vorschau fuer Skin-Packs ohne pack_icon: Kopf des ersten Skins aus skins.json.
+// Skins mit eigener Form werden anhand der geometry.json von vorne gezeichnet.
 fun skinHead(ctx: Context, uri: Uri): Bitmap? {
     try {
+        var skins: String? = null
+        var geometry: String? = null
+        val pngs = mutableMapOf<String, ByteArray>()
         ctx.contentResolver.openInputStream(uri)?.use { input ->
             val zis = ZipInputStream(input)
             var e = zis.nextEntry
+            var total = 0L
             while (e != null) {
-                if (e.name.endsWith(".png", true)) {
+                val base = e.name.substringAfterLast('/')
+                if (base == "skins.json") skins = zis.readBytes().toString(Charsets.UTF_8).removePrefix("\uFEFF")
+                else if (base == "geometry.json") geometry = zis.readBytes().toString(Charsets.UTF_8).removePrefix("\uFEFF")
+                else if (base.endsWith(".png", true) && total < 8_000_000L) {
                     val b = zis.readBytes()
-                    val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(b, 0, b.size, o)
-                    val w = o.outWidth
-                    if ((w == 64 || w == 128) && (o.outHeight == w || o.outHeight == w / 2)) {
-                        BitmapFactory.decodeByteArray(b, 0, b.size)?.let { return drawHead(it) }
-                    }
+                    total += b.size
+                    pngs[base] = b
                 }
                 zis.closeEntry()
                 e = zis.nextEntry
             }
         }
-    } catch (_: Exception) {}
-    return null
+        val skin = JSONObject(skins ?: return null).getJSONArray("skins").getJSONObject(0)
+        val bytes = pngs[skin.getString("texture").substringAfterLast('/')] ?: return null
+        val tex = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val custom = try {
+            geometry?.let { drawModelHead(tex, JSONObject(it), skin.optString("geometry")) }
+        } catch (_: Exception) { null }
+        return custom ?: if (tex.width >= 64 && tex.height >= 32) drawHead(tex) else null
+    } catch (_: Throwable) { return null }
+}
+
+// Ein Dreieck des Modells: drei Punkte (x, y, z) und ihre Texturpixel (u, v)
+class Tri(val p: Array<DoubleArray>, val t: Array<DoubleArray>)
+
+fun vec(a: JSONArray?, i: Int) = a?.optDouble(i, 0.0) ?: 0.0
+
+// Dreht einen Punkt um den Drehpunkt (Reihenfolge X, Y, Z, wie in Blockbench)
+fun rotate(p: DoubleArray, rot: JSONArray?, pivot: DoubleArray) {
+    if (rot == null) return
+    val rx = Math.toRadians(-vec(rot, 0)); val ry = Math.toRadians(-vec(rot, 1)); val rz = Math.toRadians(vec(rot, 2))
+    var x = p[0] - pivot[0]; var y = p[1] - pivot[1]; var z = p[2] - pivot[2]
+    val y1 = y * cos(rx) - z * sin(rx); z = y * sin(rx) + z * cos(rx); y = y1
+    val x1 = x * cos(ry) + z * sin(ry); z = -x * sin(ry) + z * cos(ry); x = x1
+    val x2 = x * cos(rz) - y * sin(rz); y = x * sin(rz) + y * cos(rz); x = x2
+    p[0] = x + pivot[0]; p[1] = y + pivot[1]; p[2] = z + pivot[2]
+}
+
+// Intern wird x gespiegelt (wie in Blockbench), vorne ist -z
+fun pivotOf(a: JSONArray?) = doubleArrayOf(-vec(a, 0), vec(a, 1), vec(a, 2))
+
+fun addQuad(out: MutableList<Tri>, p: List<DoubleArray>, t: List<DoubleArray>) {
+    for (i in 1 until p.size - 1) out.add(Tri(arrayOf(p[0], p[i], p[i + 1]), arrayOf(t[0], t[i], t[i + 1])))
+}
+
+fun addCube(out: MutableList<Tri>, c: JSONObject, boneMirror: Boolean, boneInflate: Double) {
+    val o = c.optJSONArray("origin") ?: return
+    val size = c.optJSONArray("size") ?: return
+    val w = vec(size, 0); val h = vec(size, 1); val d = vec(size, 2)
+    val inf = c.optDouble("inflate", boneInflate)
+    val x0 = -(vec(o, 0) + w) - inf; val x1 = -vec(o, 0) + inf
+    val y0 = vec(o, 1) - inf; val y1 = vec(o, 1) + h + inf
+    val z0 = vec(o, 2) - inf; val z1 = vec(o, 2) + d + inf
+    val mirror = c.optBoolean("mirror", boneMirror)
+    val box = c.optJSONArray("uv")
+    val perFace = c.optJSONObject("uv")
+    val pivot = c.optJSONArray("pivot")?.let { pivotOf(it) }
+        ?: doubleArrayOf((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
+    // Ecken jeweils: oben links, oben rechts, unten rechts, unten links. "north" (vorne) zuletzt.
+    fun face(name: String, corners: Array<DoubleArray>) {
+        var u: Double; var v: Double; var du: Double; var dv: Double
+        if (box != null) {
+            val bu = vec(box, 0); val bv = vec(box, 1)
+            val side = if (!mirror) name else when (name) { "east" -> "west"; "west" -> "east"; else -> name }
+            when (side) {
+                "east" -> { u = bu; v = bv + d; du = d; dv = h }
+                "north" -> { u = bu + d; v = bv + d; du = w; dv = h }
+                "west" -> { u = bu + d + w; v = bv + d; du = d; dv = h }
+                "south" -> { u = bu + 2 * d + w; v = bv + d; du = w; dv = h }
+                "up" -> { u = bu + d; v = bv; du = w; dv = d }
+                else -> { u = bu + d + w; v = bv; du = w; dv = d }
+            }
+            if (mirror) { u += du; du = -du }
+        } else {
+            val f = perFace?.optJSONObject(name) ?: return
+            val uv = f.optJSONArray("uv") ?: return
+            val s = f.optJSONArray("uv_size")
+            u = vec(uv, 0); v = vec(uv, 1)
+            du = if (s != null) vec(s, 0) else if (name == "east" || name == "west") d else w
+            dv = if (s != null) vec(s, 1) else if (name == "up" || name == "down") d else h
+        }
+        if (du == 0.0 || dv == 0.0) return
+        val p = corners.map { it.copyOf().also { q -> rotate(q, c.optJSONArray("rotation"), pivot) } }
+        addQuad(out, p, listOf(doubleArrayOf(u, v), doubleArrayOf(u + du, v),
+            doubleArrayOf(u + du, v + dv), doubleArrayOf(u, v + dv)))
+    }
+    fun pt(x: Double, y: Double, z: Double) = doubleArrayOf(x, y, z)
+    face("south", arrayOf(pt(x0, y1, z1), pt(x1, y1, z1), pt(x1, y0, z1), pt(x0, y0, z1)))
+    face("down", arrayOf(pt(x1, y0, z0), pt(x0, y0, z0), pt(x0, y0, z1), pt(x1, y0, z1)))
+    face("up", arrayOf(pt(x1, y1, z1), pt(x0, y1, z1), pt(x0, y1, z0), pt(x1, y1, z0)))
+    face("east", arrayOf(pt(x1, y1, z1), pt(x1, y1, z0), pt(x1, y0, z0), pt(x1, y0, z1)))
+    face("west", arrayOf(pt(x0, y1, z0), pt(x0, y1, z1), pt(x0, y0, z1), pt(x0, y0, z0)))
+    face("north", arrayOf(pt(x1, y1, z0), pt(x0, y1, z0), pt(x0, y0, z0), pt(x1, y0, z0)))
+}
+
+// Freie 3D-Netze: Dreiecke und Vierecke mit eigenen Texturkoordinaten
+fun addMesh(out: MutableList<Tri>, mesh: JSONObject, texW: Double, texH: Double) {
+    val pos = mesh.optJSONArray("positions") ?: return
+    val uvs = mesh.optJSONArray("uvs") ?: return
+    val normalized = mesh.optBoolean("normalized_uvs", false)
+    fun add(corners: List<Pair<Int, Int>>) {
+        val p = corners.map { pivotOf(pos.getJSONArray(it.first)) }
+        val t = corners.map {
+            val uv = uvs.getJSONArray(it.second)
+            if (normalized) doubleArrayOf(vec(uv, 0) * texW, (1 - vec(uv, 1)) * texH)
+            else doubleArrayOf(vec(uv, 0), texH - vec(uv, 1))
+        }
+        addQuad(out, p, t)
+    }
+    val polys = mesh.optJSONArray("polys")
+    if (polys != null) {
+        for (i in 0 until polys.length()) {
+            val poly = polys.getJSONArray(i)
+            add((0 until poly.length()).map { poly.getJSONArray(it).getInt(0) to poly.getJSONArray(it).getInt(2) })
+        }
+    } else {
+        val n = if (mesh.optString("polys") == "quad_list") 4 else 3
+        for (i in 0 until pos.length() / n) add((i * n until i * n + n).map { it to it })
+    }
+}
+
+// Zeichnet den Kopf von vorne. Ein Tiefenpuffer sorgt dafuer, dass vorne Liegendes gewinnt.
+fun drawModelHead(tex: Bitmap, geo: JSONObject, id: String): Bitmap? {
+    var model: JSONObject? = null
+    var texW = 64.0
+    var texH = 64.0
+    val list = geo.optJSONArray("minecraft:geometry")
+    if (list != null) {
+        for (i in 0 until list.length()) {
+            val m = list.getJSONObject(i)
+            val d = m.getJSONObject("description")
+            if (d.optString("identifier") == id) {
+                model = m; texW = d.optDouble("texture_width", 64.0); texH = d.optDouble("texture_height", 64.0)
+            }
+        }
+    } else {
+        val keys = geo.keys()
+        while (keys.hasNext()) {
+            val key = keys.next() as String
+            if (key == id || key.startsWith("$id:")) {
+                val m = geo.getJSONObject(key)
+                model = m; texW = m.optDouble("texturewidth", 64.0); texH = m.optDouble("textureheight", 64.0)
+            }
+        }
+    }
+    val array = model?.optJSONArray("bones") ?: return null
+    val bones = (0 until array.length()).map { array.getJSONObject(it) }
+    val byName = bones.associateBy { it.optString("name").lowercase() }
+    // Kopfknochen: "head", sonst alles mit "head" oder "kopf" im Namen
+    val roots = if ("head" in byName) setOf("head") else byName.keys.filter {
+        (it.contains("head") || it.contains("kopf")) && !it.contains("armor")
+    }.toSet()
+
+    // Kette vom Knochen bis zum Kopf; null, wenn der Knochen nicht zum Kopf gehoert
+    fun chain(bone: JSONObject): List<JSONObject>? {
+        val path = mutableListOf<JSONObject>()
+        var b: JSONObject? = bone
+        var found = -1
+        while (b != null && path.size < 32) {
+            path.add(b)
+            if (b.optString("name").lowercase() in roots) found = path.size
+            b = byName[b.optString("parent").lowercase()]
+        }
+        return if (roots.isEmpty()) path else if (found > 0) path.take(found) else null
+    }
+
+    val tris = mutableListOf<Tri>()
+    for (bone in bones) {
+        val path = chain(bone) ?: continue
+        val own = mutableListOf<Tri>()
+        val cubes = bone.optJSONArray("cubes")
+        if (cubes != null) for (i in 0 until cubes.length())
+            addCube(own, cubes.getJSONObject(i), bone.optBoolean("mirror", false), bone.optDouble("inflate", 0.0))
+        bone.optJSONObject("poly_mesh")?.let { addMesh(own, it, texW, texH) }
+        // Ecken werden von mehreren Dreiecken geteilt, deshalb vor dem Drehen kopieren
+        for (tri in own) {
+            val p = Array(3) { tri.p[it].copyOf() }
+            for (b in path) {
+                val rot = b.optJSONArray("rotation") ?: b.optJSONArray("bind_pose_rotation")
+                val pivot = pivotOf(b.optJSONArray("pivot"))
+                for (q in p) rotate(q, rot, pivot)
+            }
+            tris.add(Tri(p, tri.t))
+        }
+    }
+    if (tris.isEmpty()) return null
+
+    val points = tris.flatMap { it.p.toList() }
+    val left = points.minOf { -it[0] }; val right = points.maxOf { -it[0] }
+    val bottom = points.minOf { it[1] }; val top = points.maxOf { it[1] }
+    val span = max(right - left, top - bottom)
+    if (span <= 0) return null
+    val k = 192 / span
+    val dx = (192 - (right - left) * k) / 2
+    val dy = (192 - (top - bottom) * k) / 2
+
+    val tw = tex.width; val th = tex.height
+    val texels = IntArray(tw * th)
+    tex.getPixels(texels, 0, tw, 0, 0, tw, th)
+    val pixels = IntArray(192 * 192)
+    val depth = DoubleArray(192 * 192) { Double.MAX_VALUE }
+    var drawn = false
+    for (tri in tris) {
+        val x = DoubleArray(3) { dx + (-tri.p[it][0] - left) * k }
+        val y = DoubleArray(3) { dy + (top - tri.p[it][1]) * k }
+        val area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0])
+        if (abs(area) < 0.01) continue
+        val fromX = max(0, floor(min(x[0], min(x[1], x[2]))).toInt())
+        val toX = min(191, ceil(max(x[0], max(x[1], x[2]))).toInt())
+        val fromY = max(0, floor(min(y[0], min(y[1], y[2]))).toInt())
+        val toY = min(191, ceil(max(y[0], max(y[1], y[2]))).toInt())
+        for (py in fromY..toY) for (px in fromX..toX) {
+            val cx = px + 0.5; val cy = py + 0.5
+            val a = ((x[1] - cx) * (y[2] - cy) - (x[2] - cx) * (y[1] - cy)) / area
+            val b = ((x[2] - cx) * (y[0] - cy) - (x[0] - cx) * (y[2] - cy)) / area
+            val c = 1 - a - b
+            if (a < -1e-6 || b < -1e-6 || c < -1e-6) continue
+            val z = a * tri.p[0][2] + b * tri.p[1][2] + c * tri.p[2][2]
+            val i = py * 192 + px
+            if (z > depth[i] + 1e-6) continue
+            val u = ((a * tri.t[0][0] + b * tri.t[1][0] + c * tri.t[2][0]) * tw / texW).toInt().coerceIn(0, tw - 1)
+            val v = ((a * tri.t[0][1] + b * tri.t[1][1] + c * tri.t[2][1]) * th / texH).toInt().coerceIn(0, th - 1)
+            val color = texels[v * tw + u]
+            if (color ushr 24 < 26) continue
+            pixels[i] = color or (0xFF shl 24)
+            depth[i] = z
+            drawn = true
+        }
+    }
+    return if (drawn) Bitmap.createBitmap(pixels, 192, 192, Bitmap.Config.ARGB_8888) else null
 }
 
 fun drawHead(skin: Bitmap): Bitmap {
@@ -599,7 +827,7 @@ fun drawHead(skin: Bitmap): Bitmap {
 }
 
 // Zwischenspeicher: jede Datei wird nur neu gelesen, wenn sie neu ist oder sich geaendert hat.
-const val CACHE_VERSION = 1
+const val CACHE_VERSION = 3
 
 fun cachedParse(ctx: Context, doc: DocumentFile): Pack {
     val size = doc.length()
