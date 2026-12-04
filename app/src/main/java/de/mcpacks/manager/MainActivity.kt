@@ -302,7 +302,7 @@ fun App(s: Settings) {
         AlertDialog(
             onDismissRequest = { confirmSelected = false },
             title = { Text(stringResource(R.string.delete_title)) },
-            text = { Text(stringResource(R.string.delete_n_msg, chosen.size)) },
+            text = { Text(ctx.resources.getQuantityString(R.plurals.delete_n_msg, chosen.size, chosen.size)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmSelected = false

@@ -50,5 +50,8 @@
     <string name="loading_n">Lade %1$d von %2$d</string>
     <string name="selected_n">%1$d ausgewählt</string>
     <string name="select_all">Alle</string>
-    <string name="delete_n_msg">%1$d Dateien werden endgültig gelöscht. Das lässt sich nicht rückgängig machen.</string>
+    <plurals name="delete_n_msg">
+        <item quantity="one">%1$d Datei wird endgültig gelöscht. Das lässt sich nicht rückgängig machen.</item>
+        <item quantity="other">%1$d Dateien werden endgültig gelöscht. Das lässt sich nicht rückgängig machen.</item>
+    </plurals>
 </resources>

@@ -50,5 +50,8 @@
     <string name="loading_n">%1$d / %2$d yükleniyor</string>
     <string name="selected_n">%1$d seçildi</string>
     <string name="select_all">Tümü</string>
-    <string name="delete_n_msg">%1$d dosya kalıcı olarak silinecek. Bu işlem geri alınamaz.</string>
+    <plurals name="delete_n_msg">
+        <item quantity="one">%1$d dosya kalıcı olarak silinecek. Bu işlem geri alınamaz.</item>
+        <item quantity="other">%1$d dosya kalıcı olarak silinecek. Bu işlem geri alınamaz.</item>
+    </plurals>
 </resources>

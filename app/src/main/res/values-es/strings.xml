@@ -50,5 +50,8 @@
     <string name="loading_n">Cargando %1$d de %2$d</string>
     <string name="selected_n">Seleccionados: %1$d</string>
     <string name="select_all">Todos</string>
-    <string name="delete_n_msg">Se eliminarán permanentemente %1$d archivos. No se puede deshacer.</string>
+    <plurals name="delete_n_msg">
+        <item quantity="one">Se eliminará permanentemente %1$d archivo. No se puede deshacer.</item>
+        <item quantity="other">Se eliminarán permanentemente %1$d archivos. No se puede deshacer.</item>
+    </plurals>
 </resources>
