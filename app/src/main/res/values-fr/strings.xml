@@ -46,4 +46,9 @@
     <string name="cancel">Annuler</string>
     <string name="deleted">Supprimé</string>
     <string name="delete_failed">Suppression impossible. Choisissez à nouveau le dossier dans les réglages pour donner l’accès en écriture à Packrat.</string>
+    <string name="sort_date">Par date</string>
+    <string name="loading_n">Chargement %1$d sur %2$d</string>
+    <string name="selected_n">Sélection : %1$d</string>
+    <string name="select_all">Tout</string>
+    <string name="delete_n_msg">%1$d fichiers seront définitivement supprimés. Action irréversible.</string>
 </resources>

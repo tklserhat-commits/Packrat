@@ -47,4 +47,9 @@
     <string name="cancel">Cancel</string>
     <string name="deleted">Deleted</string>
     <string name="delete_failed">Couldn’t delete. Choose the folder again in Settings so Packrat gets write access.</string>
+    <string name="sort_date">By date</string>
+    <string name="loading_n">Loading %1$d of %2$d</string>
+    <string name="selected_n">%1$d selected</string>
+    <string name="select_all">All</string>
+    <string name="delete_n_msg">%1$d files will be permanently deleted. This cannot be undone.</string>
 </resources>

@@ -46,4 +46,9 @@
     <string name="cancel">İptal</string>
     <string name="deleted">Silindi</string>
     <string name="delete_failed">Silinemedi. Packrat’e yazma izni vermek için Ayarlar’dan klasörü yeniden seçin.</string>
+    <string name="sort_date">Tarihe göre</string>
+    <string name="loading_n">%1$d / %2$d yükleniyor</string>
+    <string name="selected_n">%1$d seçildi</string>
+    <string name="select_all">Tümü</string>
+    <string name="delete_n_msg">%1$d dosya kalıcı olarak silinecek. Bu işlem geri alınamaz.</string>
 </resources>

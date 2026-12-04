@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.documentfile.provider.DocumentFile
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,7 +80,7 @@ val LANGS = listOf("de" to "Deutsch", "en" to "English", "es" to "Español", "fr
 
 data class Pack(
     val uri: Uri, val file: String, val name: String, val kind: String,
-    val version: String, val size: Long, val icon: Bitmap?
+    val version: String, val size: Long, val icon: Bitmap?, val modified: Long = 0
 )
 
 fun emoji(k: String) = when (k) {
@@ -98,12 +100,12 @@ class Settings(private val prefs: SharedPreferences) {
     var dynamic by mutableStateOf(prefs.getBoolean("dynamic", true))
     var previews by mutableStateOf(prefs.getBoolean("previews", true))
     var grouped by mutableStateOf(prefs.getBoolean("grouped", true))
-    var sortSize by mutableStateOf(prefs.getBoolean("sortSize", false))
+    var sortMode by mutableStateOf(prefs.getInt("sortMode", if (prefs.getBoolean("sortSize", false)) 1 else 0)) // 0 Name, 1 Groesse, 2 Datum
     var lang by mutableStateOf(prefs.getString("lang", "") ?: "")
     fun save() {
         prefs.edit().putInt("theme", theme).putBoolean("dynamic", dynamic)
             .putBoolean("previews", previews).putBoolean("grouped", grouped)
-            .putBoolean("sortSize", sortSize).putString("lang", lang).apply()
+            .putInt("sortMode", sortMode).putString("lang", lang).apply()
     }
 }
 
@@ -154,6 +156,9 @@ fun App(s: Settings) {
     val prefs = remember { ctx.getSharedPreferences("p", Context.MODE_PRIVATE) }
     var packs by remember { mutableStateOf<List<Pack>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+    var confirmSelected by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<String?>(null) }
@@ -191,8 +196,12 @@ fun App(s: Settings) {
 
     fun load(docs: () -> List<DocumentFile>) {
         scope.launch {
-            loading = true
-            packs = withContext(Dispatchers.IO) { docs().map { cachedParse(ctx, it) } }
+            loading = true; progress = null; selected = emptySet()
+            val files = withContext(Dispatchers.IO) { docs() }
+            packs = files.mapIndexed { i, doc ->
+                progress = (i + 1) to files.size
+                withContext(Dispatchers.IO) { cachedParse(ctx, doc) }
+            }
             loading = false; loaded = true
         }
     }
@@ -274,14 +283,47 @@ fun App(s: Settings) {
         )
     }
 
-    val cmp: Comparator<Pack> =
-        if (s.sortSize) compareByDescending<Pack> { it.size } else compareBy<Pack> { it.name.lowercase() }
+    val cmp: Comparator<Pack> = when (s.sortMode) {
+        1 -> compareByDescending<Pack> { it.size }
+        2 -> compareByDescending<Pack> { it.modified }
+        else -> compareBy<Pack> { it.name.lowercase() }
+    }
     val shown = packs
         .filter { (filter == null || it.kind == filter) &&
                 (query.isBlank() || it.name.contains(query, true) || it.file.contains(query, true)) }
         .let { l ->
             if (s.grouped) l.sortedWith(compareBy<Pack> { KINDS.indexOf(it.kind) }.then(cmp)) else l.sortedWith(cmp)
         }
+
+    val chosen = shown.filter { it.uri in selected }
+    fun toggle(uri: Uri) { selected = if (uri in selected) selected - uri else selected + uri }
+
+    if (confirmSelected) {
+        AlertDialog(
+            onDismissRequest = { confirmSelected = false },
+            title = { Text(stringResource(R.string.delete_title)) },
+            text = { Text(stringResource(R.string.delete_n_msg, chosen.size)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmSelected = false
+                    val targets = chosen
+                    selected = emptySet()
+                    scope.launch {
+                        val gone = withContext(Dispatchers.IO) {
+                            targets.filter {
+                                try { DocumentsContract.deleteDocument(ctx.contentResolver, it.uri) } catch (_: Exception) { false }
+                            }.map { it.uri }.toSet()
+                        }
+                        packs = packs.filter { it.uri !in gone }
+                        val msg = if (gone.size == targets.size) ctx.getString(R.string.deleted)
+                            else ctx.getString(R.string.delete_failed)
+                        android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmSelected = false }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
 
     if (showSettings) {
         BackHandler { showSettings = false }
@@ -296,9 +338,19 @@ fun App(s: Settings) {
             }
         )
     } else {
+        BackHandler(enabled = chosen.isNotEmpty()) { selected = emptySet() }
         Scaffold(
             topBar = {
-                TopAppBar(
+                if (chosen.isNotEmpty()) TopAppBar(
+                    title = { Text(stringResource(R.string.selected_n, chosen.size)) },
+                    navigationIcon = { TextButton(onClick = { selected = emptySet() }) { Text("✕", fontSize = 20.sp) } },
+                    actions = {
+                        TextButton(onClick = { selected = shown.map { it.uri }.toSet() }) { Text(stringResource(R.string.select_all)) }
+                        TextButton(onClick = { confirmSelected = true }) {
+                            Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                ) else TopAppBar(
                     title = { Text("Packrat", fontWeight = FontWeight.Bold) },
                     actions = {
                         TextButton(onClick = { treeLauncher.launch(null) }) { Text("📁", fontSize = 20.sp) }
@@ -330,7 +382,12 @@ fun App(s: Settings) {
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(pullConn)) {
                 when {
-                    loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+                    loading -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CircularProgressIndicator()
+                            progress?.let { (done, total) -> Text(stringResource(R.string.loading_n, done, total)) }
+                        }
+                    }
                     packs.isEmpty() -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp), Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text("📦", fontSize = 56.sp)
@@ -357,7 +414,10 @@ fun App(s: Settings) {
                                         modifier = Modifier.padding(top = 8.dp))
                                 }
                             }
-                            item(key = p.uri.toString()) { PackCard(p, s.previews, { openInMc(ctx, p.uri) }, { toDelete = p }) }
+                            item(key = p.uri.toString()) {
+                                PackCard(p, s.previews, chosen.isNotEmpty(), p.uri in selected, { toggle(p.uri) },
+                                    { openInMc(ctx, p.uri) }, { toDelete = p })
+                            }
                         }
                     }
                 }
@@ -414,8 +474,9 @@ fun SettingsScreen(s: Settings, folder: String, onBack: () -> Unit, onPick: () -
             SettingSwitch(stringResource(R.string.group), stringResource(R.string.group_sub), s.grouped) { s.grouped = it; s.save() }
             Text(stringResource(R.string.sort), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!s.sortSize, { s.sortSize = false; s.save() }, { Text(stringResource(R.string.sort_name)) })
-                FilterChip(s.sortSize, { s.sortSize = true; s.save() }, { Text(stringResource(R.string.sort_size)) })
+                listOf(R.string.sort_name, R.string.sort_size, R.string.sort_date).forEachIndexed { i, l ->
+                    FilterChip(s.sortMode == i, { s.sortMode = i; s.save() }, { Text(stringResource(l)) })
+                }
             }
 
             SectionTitle(stringResource(R.string.folder))
@@ -474,9 +535,17 @@ fun SettingSwitch(title: String, sub: String, checked: Boolean, onChange: (Boole
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun PackCard(p: Pack, showPreview: Boolean, onInstall: () -> Unit, onDelete: () -> Unit) {
-    ElevatedCard(Modifier.fillMaxWidth()) {
+fun PackCard(
+    p: Pack, showPreview: Boolean, selecting: Boolean, isSelected: Boolean, onToggle: () -> Unit,
+    onInstall: () -> Unit, onDelete: () -> Unit
+) {
+    ElevatedCard(
+        Modifier.fillMaxWidth().combinedClickable(onClick = { if (selecting) onToggle() }, onLongClick = onToggle),
+        colors = if (isSelected) CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            else CardDefaults.elevatedCardColors()
+    ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (showPreview && p.icon != null) {
@@ -502,7 +571,7 @@ fun PackCard(p: Pack, showPreview: Boolean, onInstall: () -> Unit, onDelete: () 
                         overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.outline)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!selecting) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalButton(onClick = onInstall, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.install)) }
                 TextButton(onClick = onDelete) {
                     Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
@@ -831,7 +900,8 @@ const val CACHE_VERSION = 3
 
 fun cachedParse(ctx: Context, doc: DocumentFile): Pack {
     val size = doc.length()
-    val key = "$CACHE_VERSION|${doc.uri}|$size|${doc.lastModified()}"
+    val modified = doc.lastModified()
+    val key = "$CACHE_VERSION|${doc.uri}|$size|$modified"
     val id = java.security.MessageDigest.getInstance("SHA-1").digest(key.toByteArray())
         .joinToString("") { "%02x".format(it) }
     val dir = java.io.File(ctx.cacheDir, "packs").apply { mkdirs() }
@@ -843,11 +913,11 @@ fun cachedParse(ctx: Context, doc: DocumentFile): Pack {
             val icon = if (j.getBoolean("icon")) BitmapFactory.decodeFile(img.path) else null
             if (icon != null || !j.getBoolean("icon")) {
                 return Pack(doc.uri, j.getString("file"), j.getString("name"), j.getString("kind"),
-                    j.getString("version"), size, icon)
+                    j.getString("version"), size, icon, modified)
             }
         }
     } catch (_: Exception) {}
-    val p = parse(ctx, doc)
+    val p = parse(ctx, doc).copy(modified = modified)
     try {
         // Nicht speichern, wenn die Datei gerade nicht lesbar ist
         ctx.contentResolver.openInputStream(doc.uri)?.use {
