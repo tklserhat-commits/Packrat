@@ -54,4 +54,10 @@
         <item quantity="one">Se eliminará permanentemente %1$d archivo. No se puede deshacer.</item>
         <item quantity="other">Se eliminarán permanentemente %1$d archivos. No se puede deshacer.</item>
     </plurals>
+    <string name="edit_title">Editar pack</string>
+    <string name="edit_name">Nombre</string>
+    <string name="edit_desc">Descripción</string>
+    <string name="save">Guardar</string>
+    <string name="saved">Guardado</string>
+    <string name="edit_failed">No se pudo leer o guardar el archivo. Vuelve a elegir la carpeta en los ajustes para dar permiso de escritura.</string>
 </resources>

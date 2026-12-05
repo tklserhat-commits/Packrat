@@ -54,4 +54,10 @@
         <item quantity="one">%1$d fichier sera définitivement supprimé. Action irréversible.</item>
         <item quantity="other">%1$d fichiers seront définitivement supprimés. Action irréversible.</item>
     </plurals>
+    <string name="edit_title">Modifier le pack</string>
+    <string name="edit_name">Nom</string>
+    <string name="edit_desc">Description</string>
+    <string name="save">Enregistrer</string>
+    <string name="saved">Enregistré</string>
+    <string name="edit_failed">Impossible de lire ou d’enregistrer le fichier. Sélectionnez à nouveau le dossier dans les paramètres pour autoriser l’écriture.</string>
 </resources>

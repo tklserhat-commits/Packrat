@@ -54,4 +54,10 @@
         <item quantity="one">%1$d dosya kalıcı olarak silinecek. Bu işlem geri alınamaz.</item>
         <item quantity="other">%1$d dosya kalıcı olarak silinecek. Bu işlem geri alınamaz.</item>
     </plurals>
+    <string name="edit_title">Paketi düzenle</string>
+    <string name="edit_name">Ad</string>
+    <string name="edit_desc">Açıklama</string>
+    <string name="save">Kaydet</string>
+    <string name="saved">Kaydedildi</string>
+    <string name="edit_failed">Dosya okunamadı veya kaydedilemedi. Yazma izni için ayarlardan klasörü yeniden seçin.</string>
 </resources>

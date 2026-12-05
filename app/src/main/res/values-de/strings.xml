@@ -54,4 +54,10 @@
         <item quantity="one">%1$d Datei wird endgültig gelöscht. Das lässt sich nicht rückgängig machen.</item>
         <item quantity="other">%1$d Dateien werden endgültig gelöscht. Das lässt sich nicht rückgängig machen.</item>
     </plurals>
+    <string name="edit_title">Pack bearbeiten</string>
+    <string name="edit_name">Name</string>
+    <string name="edit_desc">Beschreibung</string>
+    <string name="save">Speichern</string>
+    <string name="saved">Gespeichert</string>
+    <string name="edit_failed">Datei konnte nicht gelesen oder gespeichert werden. Wähle den Ordner in den Einstellungen erneut, damit Packrat Schreibzugriff bekommt.</string>
 </resources>

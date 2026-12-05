@@ -72,6 +72,10 @@ import kotlin.math.abs
 import org.json.JSONArray
 import java.util.Locale
 import java.util.zip.ZipInputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import java.io.File
 
 const val MC = "com.mojang.minecraftpe"
 val EXT = setOf("mcpack", "mcworld", "mcaddon", "mctemplate")
@@ -159,6 +163,9 @@ fun App(s: Settings) {
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var confirmSelected by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Pack?>(null) }
+    var editName by remember { mutableStateOf("") }
+    var editText by remember { mutableStateOf("") }
     var loaded by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<String?>(null) }
@@ -298,6 +305,46 @@ fun App(s: Settings) {
     val chosen = shown.filter { it.uri in selected }
     fun toggle(uri: Uri) { selected = if (uri in selected) selected - uri else selected + uri }
 
+    fun startEdit(p: Pack) {
+        scope.launch {
+            val header = withContext(Dispatchers.IO) { loadHeader(ctx, p.uri) }
+            if (header != null) {
+                editName = header.first; editText = header.second; editing = p
+            } else android.widget.Toast.makeText(ctx, R.string.edit_failed, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    editing?.let { p ->
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text(stringResource(R.string.edit_title)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(editName, { editName = it }, label = { Text(stringResource(R.string.edit_name)) })
+                    OutlinedTextField(editText, { editText = it }, label = { Text(stringResource(R.string.edit_desc)) })
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = editName.isNotBlank(), onClick = {
+                    editing = null
+                    val name = editName
+                    val text = editText
+                    scope.launch {
+                        val updated = withContext(Dispatchers.IO) {
+                            if (saveHeader(ctx, p.uri, name, text))
+                                DocumentFile.fromSingleUri(ctx, p.uri)?.let { cachedParse(ctx, it) }
+                            else null
+                        }
+                        if (updated != null) packs = packs.map { if (it.uri == p.uri) updated else it }
+                        android.widget.Toast.makeText(ctx, if (updated != null) R.string.saved else R.string.edit_failed,
+                            android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+
     if (confirmSelected) {
         AlertDialog(
             onDismissRequest = { confirmSelected = false },
@@ -416,7 +463,8 @@ fun App(s: Settings) {
                             }
                             item(key = p.uri.toString()) {
                                 PackCard(p, s.previews, chosen.isNotEmpty(), p.uri in selected, { toggle(p.uri) },
-                                    { openInMc(ctx, p.uri) }, { toDelete = p })
+                                    { openInMc(ctx, p.uri) }, { toDelete = p },
+                                    if (p.file.endsWith(".mcpack", true)) ({ startEdit(p) }) else null)
                             }
                         }
                     }
@@ -539,7 +587,7 @@ fun SettingSwitch(title: String, sub: String, checked: Boolean, onChange: (Boole
 @Composable
 fun PackCard(
     p: Pack, showPreview: Boolean, selecting: Boolean, isSelected: Boolean, onToggle: () -> Unit,
-    onInstall: () -> Unit, onDelete: () -> Unit
+    onInstall: () -> Unit, onDelete: () -> Unit, onEdit: (() -> Unit)?
 ) {
     ElevatedCard(
         Modifier.fillMaxWidth().combinedClickable(onClick = { if (selecting) onToggle() }, onLongClick = onToggle),
@@ -573,6 +621,7 @@ fun PackCard(
             }
             if (!selecting) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalButton(onClick = onInstall, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.install)) }
+                if (onEdit != null) TextButton(onClick = onEdit) { Text("✏️", fontSize = 18.sp) }
                 TextButton(onClick = onDelete) {
                     Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                 }
@@ -982,6 +1031,69 @@ fun parse(ctx: Context, doc: DocumentFile): Pack {
     }
     if (icon == null && kind == "skin") icon = skinHead(ctx, doc.uri)
     return Pack(doc.uri, fileName, name, kind, version, doc.length(), icon)
+}
+
+// Manifest bearbeiten: liegt im Wurzelordner oder genau einen Ordner tief (wie in parse)
+fun manifestEntry(zip: ZipFile): ZipEntry? =
+    zip.entries().asSequence().firstOrNull { it.name == "manifest.json" }
+        ?: zip.entries().asSequence().firstOrNull { it.name.count { c -> c == '/' } == 1 && it.name.endsWith("/manifest.json") }
+
+fun readManifest(zip: ZipFile, entry: ZipEntry): JSONObject =
+    JSONObject(zip.getInputStream(entry).use { it.readBytes() }.toString(Charsets.UTF_8).removePrefix("﻿"))
+
+// Schreibt eine Kopie des Archivs, in der nur Name und Beschreibung geaendert sind
+fun rewriteManifest(src: File, dst: File, name: String, description: String) {
+    ZipFile(src).use { zip ->
+        val target = manifestEntry(zip) ?: error("no manifest")
+        val json = readManifest(zip, target)
+        json.getJSONObject("header").put("name", name).put("description", description)
+        ZipOutputStream(dst.outputStream()).use { out ->
+            for (e in zip.entries()) {
+                out.putNextEntry(ZipEntry(e.name))
+                if (e.name == target.name) out.write(json.toString(2).toByteArray(Charsets.UTF_8))
+                else zip.getInputStream(e).use { it.copyTo(out) }
+                out.closeEntry()
+            }
+        }
+    }
+}
+
+// Liest Name und Beschreibung aus der Datei; null, wenn kein lesbares Manifest da ist
+fun loadHeader(ctx: Context, uri: Uri): Pair<String, String>? {
+    val tmp = File.createTempFile("read", ".zip", ctx.cacheDir)
+    return try {
+        ctx.contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+        ZipFile(tmp).use { zip ->
+            val header = readManifest(zip, manifestEntry(zip)!!).getJSONObject("header")
+            header.optString("name") to header.optString("description")
+        }
+    } catch (_: Exception) { null } finally { tmp.delete() }
+}
+
+// Erst eine neue Datei bauen, dann zurueckschreiben. Schlaegt das fehl, kommt das Original zurueck.
+fun saveHeader(ctx: Context, uri: Uri, name: String, description: String): Boolean {
+    val old = File.createTempFile("old", ".zip", ctx.cacheDir)
+    val new = File.createTempFile("new", ".zip", ctx.cacheDir)
+    var keepBackup = false
+    fun write(file: File) {
+        ctx.contentResolver.openOutputStream(uri, "wt")!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+    }
+    return try {
+        ctx.contentResolver.openInputStream(uri)!!.use { i -> old.outputStream().use { i.copyTo(it) } }
+        rewriteManifest(old, new, name, description)
+        try {
+            write(new)
+        } catch (e: Exception) {
+            try { write(old) } catch (_: Exception) { keepBackup = true }
+            throw e
+        }
+        true
+    } catch (_: Exception) {
+        false
+    } finally {
+        new.delete()
+        if (!keepBackup) old.delete()
+    }
 }
 
 fun openInMc(ctx: Context, uri: Uri) {

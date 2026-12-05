@@ -55,4 +55,10 @@
         <item quantity="one">%1$d file will be permanently deleted. This cannot be undone.</item>
         <item quantity="other">%1$d files will be permanently deleted. This cannot be undone.</item>
     </plurals>
+    <string name="edit_title">Edit pack</string>
+    <string name="edit_name">Name</string>
+    <string name="edit_desc">Description</string>
+    <string name="save">Save</string>
+    <string name="saved">Saved</string>
+    <string name="edit_failed">Could not read or save the file. Select the folder again in settings so Packrat gets write access.</string>
 </resources>
