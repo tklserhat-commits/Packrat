@@ -163,7 +163,8 @@ fun App(s: Settings) {
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var confirmSelected by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Pack?>(null) }
+    var editing by remember { mutableStateOf<Pair<Pack, Manifest>?>(null) }
+    var choosing by remember { mutableStateOf<Pair<Pack, List<Manifest>>?>(null) }
     var editName by remember { mutableStateOf("") }
     var editText by remember { mutableStateOf("") }
     var loaded by remember { mutableStateOf(false) }
@@ -305,16 +306,43 @@ fun App(s: Settings) {
     val chosen = shown.filter { it.uri in selected }
     fun toggle(uri: Uri) { selected = if (uri in selected) selected - uri else selected + uri }
 
+    fun openEditor(p: Pack, m: Manifest) {
+        editName = m.name; editText = m.description; editing = p to m
+    }
     fun startEdit(p: Pack) {
         scope.launch {
-            val header = withContext(Dispatchers.IO) { loadHeader(ctx, p.uri) }
-            if (header != null) {
-                editName = header.first; editText = header.second; editing = p
-            } else android.widget.Toast.makeText(ctx, R.string.edit_failed, android.widget.Toast.LENGTH_LONG).show()
+            val found = withContext(Dispatchers.IO) { loadManifests(ctx, p.uri) }
+            when (found.size) {
+                0 -> android.widget.Toast.makeText(ctx, R.string.edit_failed, android.widget.Toast.LENGTH_LONG).show()
+                1 -> openEditor(p, found[0])
+                else -> choosing = p to found
+            }
         }
     }
 
-    editing?.let { p ->
+    choosing?.let { (p, found) ->
+        AlertDialog(
+            onDismissRequest = { choosing = null },
+            title = { Text(stringResource(R.string.choose_pack)) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    found.forEach { m ->
+                        TextButton(onClick = { choosing = null; openEditor(p, m) }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(m.name)
+                                Text(m.path.joinToString(" › ") { it.removeSuffix("/manifest.json") },
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { choosing = null }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+
+    editing?.let { (p, manifest) ->
         AlertDialog(
             onDismissRequest = { editing = null },
             title = { Text(stringResource(R.string.edit_title)) },
@@ -331,7 +359,7 @@ fun App(s: Settings) {
                     val text = editText
                     scope.launch {
                         val updated = withContext(Dispatchers.IO) {
-                            if (saveHeader(ctx, p.uri, name, text))
+                            if (saveHeader(ctx, p.uri, manifest.path, name, text))
                                 DocumentFile.fromSingleUri(ctx, p.uri)?.let { cachedParse(ctx, it) }
                             else null
                         }
@@ -464,7 +492,7 @@ fun App(s: Settings) {
                             item(key = p.uri.toString()) {
                                 PackCard(p, s.previews, chosen.isNotEmpty(), p.uri in selected, { toggle(p.uri) },
                                     { openInMc(ctx, p.uri) }, { toDelete = p },
-                                    if (p.file.endsWith(".mcpack", true)) ({ startEdit(p) }) else null)
+                                    if (p.file.endsWith(".mcpack", true) || p.file.endsWith(".mcaddon", true)) ({ startEdit(p) }) else null)
                             }
                         }
                     }
@@ -1033,45 +1061,78 @@ fun parse(ctx: Context, doc: DocumentFile): Pack {
     return Pack(doc.uri, fileName, name, kind, version, doc.length(), icon)
 }
 
-// Manifest bearbeiten: liegt im Wurzelordner oder genau einen Ordner tief (wie in parse)
-fun manifestEntry(zip: ZipFile): ZipEntry? =
-    zip.entries().asSequence().firstOrNull { it.name == "manifest.json" }
-        ?: zip.entries().asSequence().firstOrNull { it.name.count { c -> c == '/' } == 1 && it.name.endsWith("/manifest.json") }
+// Ein bearbeitbares Manifest. path fuehrt durch verschachtelte Archive bis zur manifest.json.
+class Manifest(val path: List<String>, val name: String, val description: String)
 
 fun readManifest(zip: ZipFile, entry: ZipEntry): JSONObject =
     JSONObject(zip.getInputStream(entry).use { it.readBytes() }.toString(Charsets.UTF_8).removePrefix("﻿"))
 
-// Schreibt eine Kopie des Archivs, in der nur Name und Beschreibung geaendert sind
-fun rewriteManifest(src: File, dst: File, name: String, description: String) {
+fun isNestedPack(n: String) = n.substringAfterLast('.', "").lowercase().let { it == "mcpack" || it == "mcaddon" || it == "zip" }
+
+// Alle Manifeste im Archiv, auch in Unterordnern und eingepackten Packs
+fun listManifests(src: File, tmpDir: File, prefix: List<String> = emptyList()): List<Manifest> {
+    val found = mutableListOf<Manifest>()
     ZipFile(src).use { zip ->
-        val target = manifestEntry(zip) ?: error("no manifest")
-        val json = readManifest(zip, target)
-        json.getJSONObject("header").put("name", name).put("description", description)
+        for (e in zip.entries()) {
+            if (e.isDirectory) continue
+            if (e.name.substringAfterLast('/') == "manifest.json") {
+                try {
+                    val header = readManifest(zip, e).getJSONObject("header")
+                    found.add(Manifest(prefix + e.name, header.optString("name"), header.optString("description")))
+                } catch (_: Exception) {}
+            } else if (prefix.size < 2 && isNestedPack(e.name)) {
+                val inner = File.createTempFile("inner", ".zip", tmpDir)
+                try {
+                    zip.getInputStream(e).use { i -> inner.outputStream().use { i.copyTo(it) } }
+                    found.addAll(listManifests(inner, tmpDir, prefix + e.name))
+                } catch (_: Exception) {
+                } finally { inner.delete() }
+            }
+        }
+    }
+    return found
+}
+
+// Schreibt eine Kopie des Archivs, in der nur Name und Beschreibung eines Manifests geaendert sind
+fun rewriteManifest(src: File, dst: File, path: List<String>, name: String, description: String) {
+    ZipFile(src).use { zip ->
+        val target = zip.getEntry(path[0]) ?: error("missing ${path[0]}")
         ZipOutputStream(dst.outputStream()).use { out ->
             for (e in zip.entries()) {
                 out.putNextEntry(ZipEntry(e.name))
-                if (e.name == target.name) out.write(json.toString(2).toByteArray(Charsets.UTF_8))
-                else zip.getInputStream(e).use { it.copyTo(out) }
+                if (e.name != target.name) {
+                    zip.getInputStream(e).use { it.copyTo(out) }
+                } else if (path.size == 1) {
+                    val json = readManifest(zip, e)
+                    json.getJSONObject("header").put("name", name).put("description", description)
+                    out.write(json.toString(2).toByteArray(Charsets.UTF_8))
+                } else {
+                    // Eingepacktes Pack auspacken, aendern und wieder einsetzen
+                    val inner = File.createTempFile("inner", ".zip", dst.parentFile)
+                    val changed = File.createTempFile("changed", ".zip", dst.parentFile)
+                    try {
+                        zip.getInputStream(e).use { i -> inner.outputStream().use { i.copyTo(it) } }
+                        rewriteManifest(inner, changed, path.drop(1), name, description)
+                        changed.inputStream().use { it.copyTo(out) }
+                    } finally { inner.delete(); changed.delete() }
+                }
                 out.closeEntry()
             }
         }
     }
 }
 
-// Liest Name und Beschreibung aus der Datei; null, wenn kein lesbares Manifest da ist
-fun loadHeader(ctx: Context, uri: Uri): Pair<String, String>? {
+// Liest alle Manifeste der Datei; leer, wenn nichts lesbar ist
+fun loadManifests(ctx: Context, uri: Uri): List<Manifest> {
     val tmp = File.createTempFile("read", ".zip", ctx.cacheDir)
     return try {
         ctx.contentResolver.openInputStream(uri)!!.use { i -> tmp.outputStream().use { i.copyTo(it) } }
-        ZipFile(tmp).use { zip ->
-            val header = readManifest(zip, manifestEntry(zip)!!).getJSONObject("header")
-            header.optString("name") to header.optString("description")
-        }
-    } catch (_: Exception) { null } finally { tmp.delete() }
+        listManifests(tmp, ctx.cacheDir)
+    } catch (_: Exception) { emptyList() } finally { tmp.delete() }
 }
 
 // Erst eine neue Datei bauen, dann zurueckschreiben. Schlaegt das fehl, kommt das Original zurueck.
-fun saveHeader(ctx: Context, uri: Uri, name: String, description: String): Boolean {
+fun saveHeader(ctx: Context, uri: Uri, path: List<String>, name: String, description: String): Boolean {
     val old = File.createTempFile("old", ".zip", ctx.cacheDir)
     val new = File.createTempFile("new", ".zip", ctx.cacheDir)
     var keepBackup = false
@@ -1080,7 +1141,7 @@ fun saveHeader(ctx: Context, uri: Uri, name: String, description: String): Boole
     }
     return try {
         ctx.contentResolver.openInputStream(uri)!!.use { i -> old.outputStream().use { i.copyTo(it) } }
-        rewriteManifest(old, new, name, description)
+        rewriteManifest(old, new, path, name, description)
         try {
             write(new)
         } catch (e: Exception) {

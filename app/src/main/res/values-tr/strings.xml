@@ -60,4 +60,5 @@
     <string name="save">Kaydet</string>
     <string name="saved">Kaydedildi</string>
     <string name="edit_failed">Dosya okunamadı veya kaydedilemedi. Yazma izni için ayarlardan klasörü yeniden seçin.</string>
+    <string name="choose_pack">Hangi paket?</string>
 </resources>

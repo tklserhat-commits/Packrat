@@ -61,4 +61,5 @@
     <string name="save">Save</string>
     <string name="saved">Saved</string>
     <string name="edit_failed">Could not read or save the file. Select the folder again in settings so Packrat gets write access.</string>
+    <string name="choose_pack">Which pack?</string>
 </resources>

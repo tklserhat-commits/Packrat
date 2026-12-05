@@ -60,4 +60,5 @@
     <string name="save">Guardar</string>
     <string name="saved">Guardado</string>
     <string name="edit_failed">No se pudo leer o guardar el archivo. Vuelve a elegir la carpeta en los ajustes para dar permiso de escritura.</string>
+    <string name="choose_pack">¿Qué pack?</string>
 </resources>
