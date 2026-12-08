@@ -61,4 +61,7 @@
     <string name="saved">Enregistré</string>
     <string name="edit_failed">Impossible de lire ou d’enregistrer le fichier. Sélectionnez à nouveau le dossier dans les paramètres pour autoriser l’écriture.</string>
     <string name="choose_pack">Quel pack ?</string>
+    <string name="install_mbl">Installer dans MB Loader</string>
+    <string name="install_with">Installer avec</string>
+    <string name="mbl_missing">MB Loader n’est pas installé.</string>
 </resources>

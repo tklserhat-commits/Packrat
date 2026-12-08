@@ -61,4 +61,7 @@
     <string name="saved">Guardado</string>
     <string name="edit_failed">No se pudo leer o guardar el archivo. Vuelve a elegir la carpeta en los ajustes para dar permiso de escritura.</string>
     <string name="choose_pack">¿Qué pack?</string>
+    <string name="install_mbl">Instalar en MB Loader</string>
+    <string name="install_with">Instalar con</string>
+    <string name="mbl_missing">MB Loader no está instalado.</string>
 </resources>

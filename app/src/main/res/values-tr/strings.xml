@@ -61,4 +61,7 @@
     <string name="saved">Kaydedildi</string>
     <string name="edit_failed">Dosya okunamadı veya kaydedilemedi. Yazma izni için ayarlardan klasörü yeniden seçin.</string>
     <string name="choose_pack">Hangi paket?</string>
+    <string name="install_mbl">MB Loader ile yükle</string>
+    <string name="install_with">Şununla yükle</string>
+    <string name="mbl_missing">MB Loader yüklü değil.</string>
 </resources>

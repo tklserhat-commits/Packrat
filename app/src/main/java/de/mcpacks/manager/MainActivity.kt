@@ -78,6 +78,12 @@ import java.util.zip.ZipOutputStream
 import java.io.File
 
 const val MC = "com.mojang.minecraftpe"
+// MB Loader gibt es mit zwei Paketnamen (aeltere und neuere Version)
+val MBL = listOf("io.github.bambosan.mbloader", "io.bambosan.mbloader")
+
+fun installedMbl(ctx: Context): String? = MBL.firstOrNull {
+    try { ctx.packageManager.getPackageInfo(it, 0); true } catch (_: Exception) { false }
+}
 val EXT = setOf("mcpack", "mcworld", "mcaddon", "mctemplate")
 val KINDS = listOf("world", "resource", "behavior", "addon", "skin", "template", "other")
 val LANGS = listOf("de" to "Deutsch", "en" to "English", "es" to "Español", "fr" to "Français", "tr" to "Türkçe")
@@ -106,10 +112,11 @@ class Settings(private val prefs: SharedPreferences) {
     var grouped by mutableStateOf(prefs.getBoolean("grouped", true))
     var sortMode by mutableStateOf(prefs.getInt("sortMode", if (prefs.getBoolean("sortSize", false)) 1 else 0)) // 0 Name, 1 Groesse, 2 Datum
     var lang by mutableStateOf(prefs.getString("lang", "") ?: "")
+    var target by mutableStateOf(prefs.getInt("target", 0)) // 0 Minecraft, 1 MB Loader
     fun save() {
         prefs.edit().putInt("theme", theme).putBoolean("dynamic", dynamic)
             .putBoolean("previews", previews).putBoolean("grouped", grouped)
-            .putInt("sortMode", sortMode).putString("lang", lang).apply()
+            .putInt("sortMode", sortMode).putInt("target", target).putString("lang", lang).apply()
     }
 }
 
@@ -490,7 +497,7 @@ fun App(s: Settings) {
                                 }
                             }
                             item(key = p.uri.toString()) {
-                                PackCard(p, s.previews, chosen.isNotEmpty(), p.uri in selected, { toggle(p.uri) },
+                                PackCard(p, s.target == 1, s.previews, chosen.isNotEmpty(), p.uri in selected, { toggle(p.uri) },
                                     { openInMc(ctx, p.uri) }, { toDelete = p },
                                     if (p.file.endsWith(".mcpack", true) || p.file.endsWith(".mcaddon", true)) ({ startEdit(p) }) else null)
                             }
@@ -555,6 +562,12 @@ fun SettingsScreen(s: Settings, folder: String, onBack: () -> Unit, onPick: () -
                 }
             }
 
+            SectionTitle(stringResource(R.string.install_with))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(s.target == 0, { s.target = 0; s.save() }, { Text("Minecraft") })
+                FilterChip(s.target == 1, { s.target = 1; s.save() }, { Text("MB Loader") })
+            }
+
             SectionTitle(stringResource(R.string.folder))
             Text(stringResource(R.string.current_folder, folder), style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -614,7 +627,7 @@ fun SettingSwitch(title: String, sub: String, checked: Boolean, onChange: (Boole
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PackCard(
-    p: Pack, showPreview: Boolean, selecting: Boolean, isSelected: Boolean, onToggle: () -> Unit,
+    p: Pack, mbl: Boolean, showPreview: Boolean, selecting: Boolean, isSelected: Boolean, onToggle: () -> Unit,
     onInstall: () -> Unit, onDelete: () -> Unit, onEdit: (() -> Unit)?
 ) {
     ElevatedCard(
@@ -648,7 +661,7 @@ fun PackCard(
                 }
             }
             if (!selecting) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalButton(onClick = onInstall, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.install)) }
+                FilledTonalButton(onClick = onInstall, modifier = Modifier.weight(1f)) { Text(stringResource(if (mbl) R.string.install_mbl else R.string.install)) }
                 if (onEdit != null) TextButton(onClick = onEdit) { Text("✏️", fontSize = 18.sp) }
                 TextButton(onClick = onDelete) {
                     Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
@@ -1158,10 +1171,17 @@ fun saveHeader(ctx: Context, uri: Uri, path: List<String>, name: String, descrip
 }
 
 fun openInMc(ctx: Context, uri: Uri) {
+    var pkg = MC
+    if (ctx.getSharedPreferences("p", Context.MODE_PRIVATE).getInt("target", 0) == 1) {
+        pkg = installedMbl(ctx) ?: run {
+            Toast.makeText(ctx, ctx.getString(R.string.mbl_missing), Toast.LENGTH_LONG).show()
+            return
+        }
+    }
     try {
         ctx.startActivity(
             Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/octet-stream")
-                .setPackage(MC)
+                .setPackage(pkg)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     } catch (e: Exception) {
