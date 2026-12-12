@@ -63,4 +63,9 @@
     <string name="edit_failed">Could not read or save the file. Select the folder again in settings so Packrat gets write access.</string>
     <string name="choose_pack">Which pack?</string>
     <string name="no_results">No results</string>
+    <string name="total_size">Files: %1$d · Total: %2$s</string>
+    <string name="total_shown">Shown: %1$d · %2$s</string>
+    <string name="install_short">Install</string>
+    <string name="queue_status">Imported %1$d of %2$d</string>
+    <string name="queue_next">Next</string>
 </resources>

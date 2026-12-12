@@ -87,6 +87,12 @@ data class Pack(
     val version: String, val size: Long, val icon: Bitmap?, val modified: Long = 0
 )
 
+fun formatSize(b: Long): String = when {
+    b >= 1_073_741_824L -> String.format(Locale.getDefault(), "%.2f GB", b / 1_073_741_824.0)
+    b >= 1_048_576L -> String.format(Locale.getDefault(), "%.1f MB", b / 1_048_576.0)
+    else -> String.format(Locale.getDefault(), "%d KB", (b + 1023) / 1024)
+}
+
 fun emoji(k: String) = when (k) {
     "world" -> "🌍"; "resource" -> "🎨"; "behavior" -> "⚙️"
     "addon" -> "📦"; "skin" -> "👕"; "template" -> "📋"; else -> "📄"
@@ -164,6 +170,9 @@ fun App(s: Settings) {
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var confirmSelected by remember { mutableStateOf(false) }
+    // Import-Warteschlange: Minecraft nimmt immer nur eine Datei auf einmal an
+    var queue by remember { mutableStateOf<List<Pack>>(emptyList()) }
+    var queueTotal by remember { mutableStateOf(0) }
     var editing by remember { mutableStateOf<Pair<Pack, Manifest>?>(null) }
     var choosing by remember { mutableStateOf<Pair<Pack, List<Manifest>>?>(null) }
     var editName by remember { mutableStateOf("") }
@@ -307,6 +316,17 @@ fun App(s: Settings) {
     val chosen = shown.filter { it.uri in selected }
     fun toggle(uri: Uri) { selected = if (uri in selected) selected - uri else selected + uri }
 
+    fun installNext() {
+        val next = queue.firstOrNull() ?: return
+        queue = queue.drop(1)
+        openInMc(ctx, next.uri)
+    }
+    fun startQueue(list: List<Pack>) {
+        if (list.isEmpty()) return
+        queue = list; queueTotal = list.size; selected = emptySet()
+        installNext()
+    }
+
     fun openEditor(p: Pack, m: Manifest) {
         editName = m.name; editText = m.description; editing = p to m
     }
@@ -418,10 +438,17 @@ fun App(s: Settings) {
         Scaffold(
             topBar = {
                 if (chosen.isNotEmpty()) TopAppBar(
-                    title = { Text(stringResource(R.string.selected_n, chosen.size)) },
+                    title = {
+                        Column {
+                            Text(stringResource(R.string.selected_n, chosen.size))
+                            Text(formatSize(chosen.sumOf { it.size }), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    },
                     navigationIcon = { TextButton(onClick = { selected = emptySet() }) { Text("✕", fontSize = 20.sp) } },
                     actions = {
                         TextButton(onClick = { selected = shown.map { it.uri }.toSet() }) { Text(stringResource(R.string.select_all)) }
+                        TextButton(onClick = { startQueue(chosen) }) { Text(stringResource(R.string.install_short)) }
                         TextButton(onClick = { confirmSelected = true }) {
                             Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
                         }
@@ -455,6 +482,13 @@ fun App(s: Settings) {
                                 { Text("${emoji(k)} ${stringResource(kindRes(k))} (${packs.count { it.kind == k }})") })
                         }
                     }
+                    val sum = stringResource(R.string.total_size, packs.size, formatSize(packs.sumOf { it.size })) +
+                        if (shown.size != packs.size)
+                            " · " + stringResource(R.string.total_shown, shown.size, formatSize(shown.sumOf { it.size }))
+                        else ""
+                    Text(sum, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(pullConn)) {
                 when {
@@ -522,6 +556,24 @@ fun App(s: Settings) {
                         }
                     }
                 }
+                }
+                if (queueTotal > 0 && queue.isNotEmpty()) {
+                    Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.queue_status, queueTotal - queue.size, queueTotal),
+                                    style = MaterialTheme.typography.titleSmall)
+                                Text(queue.first().name, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { queue = emptyList(); queueTotal = 0 }) { Text(stringResource(R.string.cancel)) }
+                            Button(onClick = { installNext() }) { Text(stringResource(R.string.queue_next)) }
+                        }
+                    }
                 }
             }
         }
@@ -647,7 +699,7 @@ fun PackCard(
                     Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val meta = listOfNotNull(
                         if (p.version.isNotEmpty()) "v${p.version}" else null,
-                        String.format("%.1f MB", p.size / 1048576.0)
+                        formatSize(p.size)
                     ).joinToString(" · ")
                     Text(meta, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(p.file, style = MaterialTheme.typography.bodySmall, maxLines = 1,

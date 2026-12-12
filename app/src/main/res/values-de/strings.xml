@@ -62,4 +62,9 @@
     <string name="edit_failed">Datei konnte nicht gelesen oder gespeichert werden. Wähle den Ordner in den Einstellungen erneut, damit Packrat Schreibzugriff bekommt.</string>
     <string name="choose_pack">Welches Pack?</string>
     <string name="no_results">Keine Ergebnisse</string>
+    <string name="total_size">Dateien: %1$d · Gesamt: %2$s</string>
+    <string name="total_shown">Angezeigt: %1$d · %2$s</string>
+    <string name="install_short">Installieren</string>
+    <string name="queue_status">%1$d von %2$d importiert</string>
+    <string name="queue_next">Weiter</string>
 </resources>
