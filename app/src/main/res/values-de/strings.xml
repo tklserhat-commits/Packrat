@@ -1,4 +1,5 @@
 <resources>
+    <string name="app_name">Packstack</string>
     <string name="search">Suchen…</string>
     <string name="all_n">Alle (%1$d)</string>
     <string name="no_files">Keine .mcpack, .mcworld oder .mcaddon gefunden.</string>
@@ -45,7 +46,7 @@
     <string name="delete_msg">„%1$s“ (%2$s) wird endgültig gelöscht. Das lässt sich nicht rückgängig machen.</string>
     <string name="cancel">Abbrechen</string>
     <string name="deleted">Gelöscht</string>
-    <string name="delete_failed">Löschen fehlgeschlagen. Wähle den Ordner in den Einstellungen erneut, damit Packrat Schreibzugriff bekommt.</string>
+    <string name="delete_failed">Löschen fehlgeschlagen. Wähle den Ordner in den Einstellungen erneut, damit Packstack Schreibzugriff bekommt.</string>
     <string name="sort_date">Nach Datum</string>
     <string name="loading_n">Lade %1$d von %2$d</string>
     <string name="selected_n">%1$d ausgewählt</string>
@@ -59,7 +60,7 @@
     <string name="edit_desc">Beschreibung</string>
     <string name="save">Speichern</string>
     <string name="saved">Gespeichert</string>
-    <string name="edit_failed">Datei konnte nicht gelesen oder gespeichert werden. Wähle den Ordner in den Einstellungen erneut, damit Packrat Schreibzugriff bekommt.</string>
+    <string name="edit_failed">Datei konnte nicht gelesen oder gespeichert werden. Wähle den Ordner in den Einstellungen erneut, damit Packstack Schreibzugriff bekommt.</string>
     <string name="choose_pack">Welches Pack?</string>
     <string name="no_results">Keine Ergebnisse</string>
     <string name="total_size">Dateien: %1$d · Gesamt: %2$s</string>
@@ -69,7 +70,7 @@
     <string name="queue_next">Weiter</string>
     <string name="store">Store</string>
     <string name="store_desktop">Desktop</string>
-    <string name="store_no_folder">Wähle zuerst einen Ordner (📁), damit Packrat weiß, wo gespeichert wird.</string>
+    <string name="store_no_folder">Wähle zuerst einen Ordner (📁), damit Packstack weiß, wo gespeichert wird.</string>
     <string name="store_downloading">Lade %1$s</string>
     <string name="store_saved">Gespeichert: %1$s</string>
     <string name="store_failed">Download fehlgeschlagen</string>

@@ -478,7 +478,7 @@ fun App(s: Settings) {
                         TextButton(onClick = { confirmSelected = true }) { Text("🗑️", fontSize = 20.sp) }
                     }
                 ) else TopAppBar(
-                    title = { Text("Packrat", fontWeight = FontWeight.Bold) },
+                    title = { Text(stringResource(R.string.app_name), fontWeight = FontWeight.Bold) },
                     actions = {
                         TextButton(onClick = { treeLauncher.launch(null) }) { Text("📁", fontSize = 20.sp) }
                         TextButton(onClick = { filesLauncher.launch(arrayOf("*/*")) }) { Text("➕", fontSize = 20.sp) }
@@ -1075,7 +1075,7 @@ fun SettingsScreen(s: Settings, folder: String, onBack: () -> Unit, onPick: () -
             }
 
             SectionTitle(stringResource(R.string.about))
-            Text("Packrat 1.0", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.app_name) + " 1.0", style = MaterialTheme.typography.bodyLarge)
             Text(
                 stringResource(R.string.about_text),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
