@@ -62,7 +62,5 @@
     <string name="saved">Saved</string>
     <string name="edit_failed">Could not read or save the file. Select the folder again in settings so Packrat gets write access.</string>
     <string name="choose_pack">Which pack?</string>
-    <string name="install_mbl">Install in MB Loader</string>
-    <string name="install_with">Install with</string>
-    <string name="mbl_missing">MB Loader is not installed.</string>
+    <string name="no_results">No results</string>
 </resources>

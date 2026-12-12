@@ -61,7 +61,5 @@
     <string name="saved">Gespeichert</string>
     <string name="edit_failed">Datei konnte nicht gelesen oder gespeichert werden. Wähle den Ordner in den Einstellungen erneut, damit Packrat Schreibzugriff bekommt.</string>
     <string name="choose_pack">Welches Pack?</string>
-    <string name="install_mbl">In MB Loader installieren</string>
-    <string name="install_with">Installieren mit</string>
-    <string name="mbl_missing">MB Loader ist nicht installiert.</string>
+    <string name="no_results">Keine Ergebnisse</string>
 </resources>
