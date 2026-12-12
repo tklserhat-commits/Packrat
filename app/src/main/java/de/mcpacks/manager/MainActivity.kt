@@ -49,6 +49,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.viewinterop.AndroidView
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.CoroutineScope
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -181,6 +191,8 @@ fun App(s: Settings) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showStore by rememberSaveable { mutableStateOf(false) }
+    var storeDirty by remember { mutableStateOf(false) }
     var treeUri by remember { mutableStateOf(prefs.getString("tree", null)) }
 
     var fileUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
@@ -421,7 +433,14 @@ fun App(s: Settings) {
         )
     }
 
-    if (showSettings) {
+    if (showStore) {
+        StoreScreen(
+            treeUri = treeUri, scope = scope,
+            onBack = { showStore = false; if (storeDirty) { storeDirty = false; refreshing = true } },
+            // Fertig, waehrend der Store noch offen ist -> beim Verlassen neu einlesen, sonst sofort
+            onDownloaded = { if (showStore) { storeDirty = true } else { refreshing = true } }
+        )
+    } else if (showSettings) {
         BackHandler { showSettings = false }
         SettingsScreen(
             s = s,
@@ -456,6 +475,7 @@ fun App(s: Settings) {
                     actions = {
                         TextButton(onClick = { treeLauncher.launch(null) }) { Text("📁", fontSize = 20.sp) }
                         TextButton(onClick = { filesLauncher.launch(arrayOf("*/*")) }) { Text("➕", fontSize = 20.sp) }
+                        TextButton(onClick = { showStore = true }) { Text("🛒", fontSize = 20.sp) }
                         TextButton(onClick = { showSettings = true }) { Text("⚙️", fontSize = 20.sp) }
                     }
                 )
@@ -575,6 +595,155 @@ fun App(s: Settings) {
                 }
             }
         }
+    }
+}
+
+const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+val STORES = listOf(
+    "CurseForge" to "https://www.curseforge.com/minecraft-bedrock/addons",
+    "MCPEDL" to "https://mcpedl.com"
+)
+
+fun applyMode(w: WebView, desktop: Boolean) {
+    w.settings.userAgentString = if (desktop) DESKTOP_UA else null
+    w.settings.useWideViewPort = desktop
+    w.settings.loadWithOverviewMode = desktop
+}
+
+@Composable
+fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onDownloaded: () -> Unit) {
+    val ctx = LocalContext.current
+    var web by remember { mutableStateOf<WebView?>(null) }
+    var desktop by rememberSaveable { mutableStateOf(true) }
+    var dl by remember { mutableStateOf<Triple<String, Long, Long>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+
+    fun startDownload(url: String, ua: String, cd: String?, mime: String?, referer: String?) {
+        if (!url.startsWith("http")) return
+        if (treeUri == null) { toast(ctx.getString(R.string.store_no_folder)); return }
+        if (busy) return
+        val wanted = URLUtil.guessFileName(url, cd, mime).replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        busy = true; dl = Triple(wanted, 0L, -1L)
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                downloadToFolder(ctx, Uri.parse(treeUri), wanted, url, ua, referer) { d, t -> dl = Triple(wanted, d, t) }
+            }
+            busy = false; dl = null
+            if (saved != null) { toast(ctx.getString(R.string.store_saved, saved)); onDownloaded() }
+            else toast(ctx.getString(R.string.store_failed))
+        }
+    }
+
+    DisposableEffect(Unit) { onDispose { web?.destroy() } }
+    BackHandler {
+        val w = web
+        if (w != null && w.canGoBack()) w.goBack() else onBack()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.store), fontWeight = FontWeight.Bold) },
+                navigationIcon = { TextButton(onClick = onBack) { Text("←", fontSize = 24.sp) } }
+            )
+        }
+    ) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                STORES.forEach { (n, u) -> FilterChip(false, { web?.loadUrl(u) }, { Text(n) }) }
+                FilterChip(desktop, {
+                    desktop = !desktop
+                    web?.let { applyMode(it, desktop); it.reload() }
+                }, { Text("🖥 " + stringResource(R.string.store_desktop)) })
+            }
+            AndroidView(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                factory = { c ->
+                    WebView(c).apply {
+                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.setSupportZoom(true)
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
+                        applyMode(this, desktop)
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+                                val sc = r.url.scheme
+                                return sc != "http" && sc != "https"
+                            }
+                        }
+                        setDownloadListener { url, ua, cd, mime, _ -> startDownload(url, ua, cd, mime, this.url) }
+                        loadUrl(STORES[0].second)
+                        web = this
+                    }
+                }
+            )
+            dl?.let { (name, done, total) ->
+                Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(stringResource(R.string.store_downloading, name), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium)
+                        if (total > 0) LinearProgressIndicator(progress = { (done.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(if (total > 0) "${formatSize(done)} / ${formatSize(total)}" else formatSize(done),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Laedt die Datei direkt in den gewaehlten Ordner. Gibt den gespeicherten Dateinamen zurueck, bei Fehler null.
+fun downloadToFolder(
+    ctx: Context, tree: Uri, wanted: String, url: String, ua: String, referer: String?,
+    onProgress: (Long, Long) -> Unit
+): String? {
+    val dir = DocumentFile.fromTreeUri(ctx, tree) ?: return null
+    var created: DocumentFile? = null
+    return try {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000; readTimeout = 30000; instanceFollowRedirects = true
+            setRequestProperty("User-Agent", ua)
+            CookieManager.getInstance().getCookie(url)?.let { setRequestProperty("Cookie", it) }
+            if (referer != null) setRequestProperty("Referer", referer)
+        }
+        if (conn.responseCode !in 200..299) { conn.disconnect(); return null }
+        val total = conn.contentLengthLong
+        // Freien Namen suchen: name.ext, name (1).ext, ...
+        val base = wanted.substringBeforeLast('.', wanted)
+        val ext = if (wanted.contains('.')) "." + wanted.substringAfterLast('.') else ""
+        var name = wanted
+        var n = 1
+        while (dir.findFile(name) != null) { name = "$base ($n)$ext"; n++ }
+        val f = dir.createFile("application/octet-stream", name) ?: run { conn.disconnect(); return null }
+        created = f
+        var done = 0L
+        var lastReport = 0L
+        conn.inputStream.use { input ->
+            ctx.contentResolver.openOutputStream(f.uri)!!.use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val r = input.read(buf)
+                    if (r < 0) break
+                    out.write(buf, 0, r)
+                    done += r
+                    if (done - lastReport >= 256 * 1024) { lastReport = done; onProgress(done, total) }
+                }
+            }
+        }
+        conn.disconnect()
+        // Manche Provider haengen ".bin" an unbekannte Endungen an -> zurueckbenennen
+        if (f.name != name && f.name?.endsWith(".bin") == true && !name.endsWith(".bin")) {
+            try { f.renameTo(name) } catch (_: Exception) {}
+        }
+        f.name ?: name
+    } catch (_: Exception) {
+        try { created?.delete() } catch (_: Exception) {}
+        null
     }
 }
 

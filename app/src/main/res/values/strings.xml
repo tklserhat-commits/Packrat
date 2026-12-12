@@ -68,4 +68,10 @@
     <string name="install_short">Install</string>
     <string name="queue_status">Imported %1$d of %2$d</string>
     <string name="queue_next">Next</string>
+    <string name="store">Store</string>
+    <string name="store_desktop">Desktop</string>
+    <string name="store_no_folder">Choose a folder first (📁), so Packrat knows where to save.</string>
+    <string name="store_downloading">Downloading %1$s</string>
+    <string name="store_saved">Saved: %1$s</string>
+    <string name="store_failed">Download failed</string>
 </resources>

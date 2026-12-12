@@ -67,4 +67,10 @@
     <string name="install_short">Installieren</string>
     <string name="queue_status">%1$d von %2$d importiert</string>
     <string name="queue_next">Weiter</string>
+    <string name="store">Store</string>
+    <string name="store_desktop">Desktop</string>
+    <string name="store_no_folder">Wähle zuerst einen Ordner (📁), damit Packrat weiß, wo gespeichert wird.</string>
+    <string name="store_downloading">Lade %1$s</string>
+    <string name="store_saved">Gespeichert: %1$s</string>
+    <string name="store_failed">Download fehlgeschlagen</string>
 </resources>
