@@ -440,18 +440,16 @@ fun App(s: Settings) {
                 if (chosen.isNotEmpty()) TopAppBar(
                     title = {
                         Column {
-                            Text(stringResource(R.string.selected_n, chosen.size))
+                            Text(stringResource(R.string.selected_n, chosen.size), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(formatSize(chosen.sumOf { it.size }), style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     },
                     navigationIcon = { TextButton(onClick = { selected = emptySet() }) { Text("✕", fontSize = 20.sp) } },
                     actions = {
                         TextButton(onClick = { selected = shown.map { it.uri }.toSet() }) { Text(stringResource(R.string.select_all)) }
-                        TextButton(onClick = { startQueue(chosen) }) { Text(stringResource(R.string.install_short)) }
-                        TextButton(onClick = { confirmSelected = true }) {
-                            Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
-                        }
+                        TextButton(onClick = { startQueue(chosen) }) { Text("📥", fontSize = 20.sp) }
+                        TextButton(onClick = { confirmSelected = true }) { Text("🗑️", fontSize = 20.sp) }
                     }
                 ) else TopAppBar(
                     title = { Text("Packrat", fontWeight = FontWeight.Bold) },
