@@ -79,4 +79,6 @@
     <string name="store_custom_hint">Webadresse</string>
     <string name="store_open">Öffnen</string>
     <string name="store_my_sites">Gespeicherte Seiten</string>
+    <string name="store_rename">Umbenennen</string>
+    <string name="store_name_hint">Name (optional)</string>
 </resources>

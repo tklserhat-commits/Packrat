@@ -80,4 +80,6 @@
     <string name="store_custom_hint">Web address</string>
     <string name="store_open">Open</string>
     <string name="store_my_sites">Saved pages</string>
+    <string name="store_rename">Rename</string>
+    <string name="store_name_hint">Name (optional)</string>
 </resources>
