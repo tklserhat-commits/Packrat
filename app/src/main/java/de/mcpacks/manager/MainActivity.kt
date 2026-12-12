@@ -526,7 +526,7 @@ fun App(s: Settings) {
                     navigationIcon = { TextButton(onClick = { selected = emptySet() }) { Text("✕", fontSize = 20.sp) } },
                     actions = {
                         TextButton(onClick = { selected = shown.map { it.uri }.toSet() }) { Text(stringResource(R.string.select_all)) }
-                        TextButton(onClick = { shareList = chosen }) { Text("📤", fontSize = 20.sp) }
+                        TextButton(onClick = { shareList = chosen }) { Text(stringResource(R.string.share)) }
                         TextButton(onClick = { startQueue(chosen) }) { Text("📥", fontSize = 20.sp) }
                         TextButton(onClick = { confirmSelected = true }) { Text("🗑️", fontSize = 20.sp) }
                     }
