@@ -131,10 +131,12 @@ class Settings(private val prefs: SharedPreferences) {
     var sortMode by mutableStateOf(prefs.getInt("sortMode", if (prefs.getBoolean("sortSize", false)) 1 else 0)) // 0 Name, 1 Groesse, 2 Datum
     var lang by mutableStateOf(prefs.getString("lang", "") ?: "")
     var showSummary by mutableStateOf(prefs.getBoolean("showSummary", true))
+    var showStoreButton by mutableStateOf(prefs.getBoolean("showStoreButton", true))
     fun save() {
         prefs.edit().putInt("theme", theme).putBoolean("dynamic", dynamic)
             .putBoolean("previews", previews).putBoolean("grouped", grouped)
-            .putInt("sortMode", sortMode).putString("lang", lang).putBoolean("showSummary", showSummary).apply()
+            .putInt("sortMode", sortMode).putString("lang", lang).putBoolean("showSummary", showSummary)
+            .putBoolean("showStoreButton", showStoreButton).apply()
     }
 }
 
@@ -535,7 +537,7 @@ fun App(s: Settings) {
                     actions = {
                         TextButton(onClick = { treeLauncher.launch(null) }) { Text("📁", fontSize = 20.sp) }
                         TextButton(onClick = { filesLauncher.launch(arrayOf("*/*")) }) { Text("➕", fontSize = 20.sp) }
-                        TextButton(onClick = { showStore = true }) { Text("🛒", fontSize = 20.sp) }
+                        if (s.showStoreButton) TextButton(onClick = { showStore = true }) { Text("🛒", fontSize = 20.sp) }
                         TextButton(onClick = { showSettings = true }) { Text("⚙️", fontSize = 20.sp) }
                     }
                 )
@@ -1136,6 +1138,7 @@ fun SettingsScreen(s: Settings, folder: String, summary: String, onBack: () -> U
             SectionTitle(stringResource(R.string.display))
             SettingSwitch(stringResource(R.string.summary), stringResource(R.string.summary_sub), s.showSummary) { s.showSummary = it; s.save() }
             Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SettingSwitch(stringResource(R.string.store_button), stringResource(R.string.store_button_sub), s.showStoreButton) { s.showStoreButton = it; s.save() }
             SettingSwitch(stringResource(R.string.previews), stringResource(R.string.previews_sub), s.previews) { s.previews = it; s.save() }
             SettingSwitch(stringResource(R.string.group), stringResource(R.string.group_sub), s.grouped) { s.grouped = it; s.save() }
             Text(stringResource(R.string.sort), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp))

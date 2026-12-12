@@ -27,6 +27,8 @@
     <string name="previews_sub">Zeigt das Icon der Welt oder des Packs, falls vorhanden</string>
     <string name="summary">Anzahl und Größe anzeigen</string>
     <string name="summary_sub">Oben über der Liste auf dem Startbildschirm</string>
+    <string name="store_button">Download-Button anzeigen</string>
+    <string name="store_button_sub">Oben in der Leiste auf dem Startbildschirm</string>
     <string name="group">Nach Typ gruppieren</string>
     <string name="group_sub">Welten, Ressourcenpakete usw. mit Überschriften</string>
     <string name="sort">Sortierung</string>
