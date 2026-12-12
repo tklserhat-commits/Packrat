@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Packstack</string>
+    <string name="app_name">Layers</string>
     <string name="search">Search…</string>
     <string name="all_n">All (%1$d)</string>
     <string name="no_files">No .mcpack, .mcworld or .mcaddon files found.</string>
@@ -47,7 +47,7 @@
     <string name="delete_msg">“%1$s” (%2$s) will be permanently deleted. This can’t be undone.</string>
     <string name="cancel">Cancel</string>
     <string name="deleted">Deleted</string>
-    <string name="delete_failed">Couldn’t delete. Choose the folder again in Settings so Packstack gets write access.</string>
+    <string name="delete_failed">Couldn’t delete. Choose the folder again in Settings so Layers gets write access.</string>
     <string name="sort_date">By date</string>
     <string name="loading_n">Loading %1$d of %2$d</string>
     <string name="selected_n">%1$d selected</string>
@@ -61,7 +61,7 @@
     <string name="edit_desc">Description</string>
     <string name="save">Save</string>
     <string name="saved">Saved</string>
-    <string name="edit_failed">Could not read or save the file. Select the folder again in settings so Packstack gets write access.</string>
+    <string name="edit_failed">Could not read or save the file. Select the folder again in settings so Layers gets write access.</string>
     <string name="choose_pack">Which pack?</string>
     <string name="no_results">No results</string>
     <string name="total_size">Files: %1$d · Total: %2$s</string>
@@ -71,7 +71,7 @@
     <string name="queue_next">Next</string>
     <string name="store">Store</string>
     <string name="store_desktop">Desktop</string>
-    <string name="store_no_folder">Choose a folder first (📁), so Packstack knows where to save.</string>
+    <string name="store_no_folder">Choose a folder first (📁), so Layers knows where to save.</string>
     <string name="store_downloading">Downloading %1$s</string>
     <string name="store_saved">Saved: %1$s</string>
     <string name="store_failed">Download failed</string>
