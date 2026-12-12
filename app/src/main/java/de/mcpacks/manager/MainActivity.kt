@@ -682,7 +682,7 @@ object AdList {
 
 // Versteckt uebrig gebliebene Werbeflaechen der bekannten Anzeigen-Skripte
 const val HIDE_ADS_JS = "(function(){var s=document.createElement('style');" +
-    "s.textContent='ins.adsbygoogle,.adsbygoogle,[id^=\\"google_ads_iframe\\"],iframe[src*=\\"doubleclick\\"]{display:none!important}';" +
+    "s.textContent='ins.adsbygoogle,.adsbygoogle,[id^=google_ads_iframe],iframe[src*=doubleclick]{display:none!important}';" +
     "document.head&&document.head.appendChild(s);})();"
 
 fun applyMode(w: WebView, desktop: Boolean) {
