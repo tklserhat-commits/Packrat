@@ -76,4 +76,7 @@
     <string name="store_failed">Download failed</string>
     <string name="store_adblock">Adblock</string>
     <string name="store_adlist">Peter Lowe’s list: %1$d hosts</string>
+    <string name="store_custom">Own page</string>
+    <string name="store_custom_hint">Web address</string>
+    <string name="store_open">Open</string>
 </resources>

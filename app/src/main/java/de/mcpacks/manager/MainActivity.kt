@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -701,6 +703,8 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
     var adblock by rememberSaveable { mutableStateOf(true) }
     var blocked by remember { mutableStateOf(0) }
     var listSize by remember { mutableStateOf(0) }
+    var showUrl by remember { mutableStateOf(false) }
+    var customUrl by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { AdList.load(ctx) }
         listSize = AdList.loaded
@@ -730,6 +734,27 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
         if (w != null && w.canGoBack()) w.goBack() else onBack()
     }
 
+    if (showUrl) {
+        fun go() {
+            var u = customUrl.trim()
+            if (u.isEmpty()) return
+            if (!u.contains("://")) u = "https://$u"
+            web?.loadUrl(u)
+            showUrl = false
+        }
+        AlertDialog(
+            onDismissRequest = { showUrl = false },
+            title = { Text(stringResource(R.string.store_custom)) },
+            text = {
+                OutlinedTextField(customUrl, { customUrl = it }, singleLine = true,
+                    label = { Text(stringResource(R.string.store_custom_hint)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+            },
+            confirmButton = { TextButton(enabled = customUrl.isNotBlank(), onClick = { go() }) { Text(stringResource(R.string.store_open)) } },
+            dismissButton = { TextButton(onClick = { showUrl = false }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -750,6 +775,7 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                     adblock = !adblock
                     web?.reload()
                 }, { Text("🛡 " + stringResource(R.string.store_adblock) + if (adblock && blocked > 0) " · $blocked" else "") })
+                FilterChip(false, { showUrl = true }, { Text("🔗 " + stringResource(R.string.store_custom)) })
                 if (listSize > 0) Text(stringResource(R.string.store_adlist, listSize),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
             }

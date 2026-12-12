@@ -75,4 +75,7 @@
     <string name="store_failed">Download fehlgeschlagen</string>
     <string name="store_adblock">Werbeblocker</string>
     <string name="store_adlist">Peter-Lowe-Liste: %1$d Hosts</string>
+    <string name="store_custom">Eigene Seite</string>
+    <string name="store_custom_hint">Webadresse</string>
+    <string name="store_open">Öffnen</string>
 </resources>
