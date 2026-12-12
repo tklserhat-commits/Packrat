@@ -88,4 +88,5 @@
     <string name="store_adblock_off_here">Off here</string>
     <string name="store_cookies">Cookie banners</string>
     <string name="store_autoopen">Open after download</string>
+    <string name="store_dark">Dark</string>
 </resources>

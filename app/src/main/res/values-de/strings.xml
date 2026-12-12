@@ -87,4 +87,5 @@
     <string name="store_adblock_off_here">Hier aus</string>
     <string name="store_cookies">Cookie-Banner</string>
     <string name="store_autoopen">Nach Download öffnen</string>
+    <string name="store_dark">Dunkel</string>
 </resources>

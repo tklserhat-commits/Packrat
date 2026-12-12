@@ -703,6 +703,22 @@ const val HIDE_COOKIES_JS = "(function(){var a=['#onetrust-consent-sdk','#onetru
     "s.textContent=a.map(function(x){return x+':not(html):not(body)'}).join(',')+'{display:none!important}';" +
     "document.head&&document.head.appendChild(s);})();"
 
+// Dunkle Darstellung fuer Webseiten (wie Dark Reader im Filter-Modus): Seite invertieren, Bilder/Videos zurueckdrehen
+const val DARK_JS = "(function(){if(document.getElementById('lyr-dark'))return;" +
+    "var s=document.createElement('style');s.id='lyr-dark';" +
+    "s.textContent='html{background:#fff!important;filter:invert(1) hue-rotate(180deg)!important}" +
+    "img,picture,video,canvas,iframe,svg image{filter:invert(1) hue-rotate(180deg)!important}';" +
+    "(document.head||document.documentElement).appendChild(s);})();"
+
+// Link-Weiterleiter mit Werbeblocker-Erkennung: dort Blocker und Banner-Ausblenden nicht eingreifen lassen
+val ADLINK_HOSTS = setOf(
+    "linkvertise.com", "link-to.net", "link-center.net", "link-target.net", "direct-link.net", "up-to-down.net",
+    "linkvertise.download", "adf.ly", "ouo.io", "ouo.press", "shrinkme.io", "shrinkearn.com", "exe.io", "fc.lc",
+    "gplinks.co", "bc.vc", "adshrink.it", "cuty.io", "droplink.co", "shorte.st", "sub2unlock.com"
+)
+fun noBlock(host: String, ex: Set<String>): Boolean =
+    host in ex || ADLINK_HOSTS.any { host == it || host.endsWith("." + it) }
+
 fun applyMode(w: WebView, desktop: Boolean) {
     w.settings.userAgentString = if (desktop) DESKTOP_UA else null
     w.settings.useWideViewPort = desktop
@@ -747,6 +763,8 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
     var canBack by remember { mutableStateOf(false) }
     var canFwd by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(100) }
+    val sysDark = isSystemInDarkTheme()
+    var darkWeb by remember { mutableStateOf(if (sp.contains("darkweb")) sp.getBoolean("darkweb", false) else sysDark) }
     fun setExceptions(x: Set<String>) { exceptions = x; sp.edit().putStringSet("adexc", HashSet(x)).apply() }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { AdList.load(ctx) }
@@ -882,10 +900,10 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                     web?.reload()
                 }, { Text("🛡 " + stringResource(R.string.store_adblock) + if (adblock && blocked > 0) " · $blocked" else "") })
                 if (adblock && hostOf(curUrl).isNotEmpty()) {
-                    val off = hostOf(curUrl) in exceptions
+                    val off = noBlock(hostOf(curUrl), exceptions)
                     FilterChip(off, {
                         val h = hostOf(curUrl)
-                        setExceptions(if (off) exceptions - h else exceptions + h)
+                        setExceptions(if (h in exceptions) exceptions - h else exceptions + h)
                         web?.reload()
                     }, { Text("⏸ " + stringResource(R.string.store_adblock_off_here)) })
                 }
@@ -893,6 +911,11 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                     cookies = !cookies
                     web?.reload()
                 }, { Text("🍪 " + stringResource(R.string.store_cookies)) })
+                FilterChip(darkWeb, {
+                    darkWeb = !darkWeb
+                    sp.edit().putBoolean("darkweb", darkWeb).apply()
+                    web?.reload()
+                }, { Text("🌙 " + stringResource(R.string.store_dark)) })
                 FilterChip(autoOpen, {
                     autoOpen = !autoOpen
                     sp.edit().putBoolean("autoopen", autoOpen).apply()
@@ -925,10 +948,12 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                         settings.setSupportZoom(true)
                         settings.builtInZoomControls = true
                         settings.displayZoomControls = false
+                        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         applyMode(this, desktop)
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
-                                if (adblock && hostOf(curUrl) !in exceptions && AdList.isAd(r.url.host)) {
+                                if (adblock && !noBlock(hostOf(curUrl), exceptions) && AdList.isAd(r.url.host)) {
                                     blocked++
                                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                                 }
@@ -941,9 +966,14 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                                 if (u != null) curUrl = u
                                 canBack = v.canGoBack(); canFwd = v.canGoForward()
                             }
+                            override fun onPageCommitVisible(v: WebView, u: String?) {
+                                if (darkWeb) v.evaluateJavascript(DARK_JS, null)
+                            }
                             override fun onPageFinished(v: WebView, u: String?) {
-                                if (adblock && hostOf(curUrl) !in exceptions) v.evaluateJavascript(HIDE_ADS_JS, null)
-                                if (cookies) v.evaluateJavascript(HIDE_COOKIES_JS, null)
+                                val free = noBlock(hostOf(curUrl), exceptions)
+                                if (adblock && !free) v.evaluateJavascript(HIDE_ADS_JS, null)
+                                if (cookies && !free) v.evaluateJavascript(HIDE_COOKIES_JS, null)
+                                if (darkWeb) v.evaluateJavascript(DARK_JS, null)
                                 canBack = v.canGoBack(); canFwd = v.canGoForward()
                             }
                             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
