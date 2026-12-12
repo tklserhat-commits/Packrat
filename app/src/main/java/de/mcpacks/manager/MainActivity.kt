@@ -23,6 +23,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.provider.DocumentsContract
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -59,6 +60,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
 import androidx.compose.foundation.horizontalScroll
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.net.HttpURLConnection
@@ -688,8 +690,18 @@ const val HIDE_ADS_JS = "(function(){var s=document.createElement('style');" +
     "document.head&&document.head.appendChild(s);})();"
 
 fun normUrl(s: String): String { val u = s.trim(); return if (u.contains("://")) u else "https://$u" }
+fun hostOf(u: String): String = (Uri.parse(u).host ?: "").removePrefix("www.")
 fun siteLabel(u: String): String = (Uri.parse(u).host ?: u).removePrefix("www.")
 data class Site(val name: String, val url: String) { val label: String get() = name.ifBlank { siteLabel(url) } }
+
+// Versteckt gaengige Cookie-Banner (nur Ausblenden, kein Klick auf "Akzeptieren")
+const val HIDE_COOKIES_JS = "(function(){var a=['#onetrust-consent-sdk','#onetrust-banner-sdk','#CybotCookiebotDialog'," +
+    "'.qc-cmp2-container','.fc-consent-root','#cookiebanner','.cc-window','.cookie-banner','.cookie-consent'," +
+    "'.cookie-notice','#cookie-banner','#cookie-notice','#cookie-consent','[id*=cookie-banner]'," +
+    "'[class*=cookie-banner]','[id*=cookie-consent]','[class*=cookie-consent]'];" +
+    "var s=document.createElement('style');" +
+    "s.textContent=a.map(function(x){return x+':not(html):not(body)'}).join(',')+'{display:none!important}';" +
+    "document.head&&document.head.appendChild(s);})();"
 
 fun applyMode(w: WebView, desktop: Boolean) {
     w.settings.userAgentString = if (desktop) DESKTOP_UA else null
@@ -728,12 +740,33 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
         l.forEach { arr.put(JSONObject().put("n", it.name).put("u", it.url)) }
         sp.edit().putString("sites", arr.toString()).apply()
     }
+    var cookies by rememberSaveable { mutableStateOf(true) }
+    var autoOpen by remember { mutableStateOf(sp.getBoolean("autoopen", false)) }
+    var exceptions by remember { mutableStateOf(sp.getStringSet("adexc", emptySet())?.toSet() ?: emptySet()) }
+    var curUrl by remember { mutableStateOf("") }
+    var canBack by remember { mutableStateOf(false) }
+    var canFwd by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(100) }
+    fun setExceptions(x: Set<String>) { exceptions = x; sp.edit().putStringSet("adexc", HashSet(x)).apply() }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { AdList.load(ctx) }
         listSize = AdList.loaded
     }
 
     fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+
+    fun savePage() {
+        val u = curUrl
+        if (!u.startsWith("http")) return
+        if (sites.any { it.url == u }) {
+            saveSites(sites.filter { it.url != u })
+            toast(ctx.getString(R.string.store_page_removed))
+        } else {
+            val t = (web?.title ?: "").split(" - ", " | ", " – ").first().trim().take(24)
+            saveSites(sites + Site(t, u))
+            toast(ctx.getString(R.string.store_page_saved))
+        }
+    }
 
     fun startDownload(url: String, ua: String, cd: String?, mime: String?, referer: String?) {
         if (!url.startsWith("http")) return
@@ -746,8 +779,15 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                 downloadToFolder(ctx, Uri.parse(treeUri), wanted, url, ua, referer) { d, t -> dl = Triple(wanted, d, t) }
             }
             busy = false; dl = null
-            if (saved != null) { toast(ctx.getString(R.string.store_saved, saved)); onDownloaded() }
-            else toast(ctx.getString(R.string.store_failed))
+            if (saved != null) {
+                toast(ctx.getString(R.string.store_saved, saved)); onDownloaded()
+                if (autoOpen && saved.substringAfterLast('.', "").lowercase() in EXT) {
+                    val uri = withContext(Dispatchers.IO) {
+                        DocumentFile.fromTreeUri(ctx, Uri.parse(treeUri))?.findFile(saved)?.uri
+                    }
+                    if (uri != null) openInMc(ctx, uri)
+                }
+            } else toast(ctx.getString(R.string.store_failed))
         }
     }
 
@@ -841,10 +881,40 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                     adblock = !adblock
                     web?.reload()
                 }, { Text("🛡 " + stringResource(R.string.store_adblock) + if (adblock && blocked > 0) " · $blocked" else "") })
-                FilterChip(false, { showUrl = true }, { Text("🔗 " + stringResource(R.string.store_custom)) })
+                if (adblock && hostOf(curUrl).isNotEmpty()) {
+                    val off = hostOf(curUrl) in exceptions
+                    FilterChip(off, {
+                        val h = hostOf(curUrl)
+                        setExceptions(if (off) exceptions - h else exceptions + h)
+                        web?.reload()
+                    }, { Text("⏸ " + stringResource(R.string.store_adblock_off_here)) })
+                }
+                FilterChip(cookies, {
+                    cookies = !cookies
+                    web?.reload()
+                }, { Text("🍪 " + stringResource(R.string.store_cookies)) })
+                FilterChip(autoOpen, {
+                    autoOpen = !autoOpen
+                    sp.edit().putBoolean("autoopen", autoOpen).apply()
+                }, { Text("▶ " + stringResource(R.string.store_autoopen)) })
+                FilterChip(false, { customUrl = ""; customName = ""; showUrl = true }, { Text("🔗 " + stringResource(R.string.store_custom)) })
                 if (listSize > 0) Text(stringResource(R.string.store_adlist, listSize),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
             }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { web?.goBack() }, enabled = canBack) { Text("◀") }
+                IconButton(onClick = { web?.goForward() }, enabled = canFwd) { Text("▶") }
+                IconButton(onClick = { web?.reload() }) { Text("⟳") }
+                Text(curUrl.removePrefix("https://").removePrefix("http://").removePrefix("www."),
+                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                        .clickable { customUrl = curUrl; customName = ""; showUrl = true }
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                IconButton(onClick = { savePage() }, enabled = curUrl.startsWith("http")) {
+                    Text(if (sites.any { it.url == curUrl }) "★" else "☆", fontSize = 20.sp)
+                }
+            }
+            if (progress < 100) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
             AndroidView(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 factory = { c ->
@@ -858,19 +928,31 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                         applyMode(this, desktop)
                         webViewClient = object : WebViewClient() {
                             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
-                                if (adblock && AdList.isAd(r.url.host)) {
+                                if (adblock && hostOf(curUrl) !in exceptions && AdList.isAd(r.url.host)) {
                                     blocked++
                                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                                 }
                                 return null
                             }
+                            override fun onPageStarted(v: WebView, u: String?, f: Bitmap?) {
+                                curUrl = u ?: ""
+                            }
+                            override fun doUpdateVisitedHistory(v: WebView, u: String?, isReload: Boolean) {
+                                if (u != null) curUrl = u
+                                canBack = v.canGoBack(); canFwd = v.canGoForward()
+                            }
                             override fun onPageFinished(v: WebView, u: String?) {
-                                if (adblock) v.evaluateJavascript(HIDE_ADS_JS, null)
+                                if (adblock && hostOf(curUrl) !in exceptions) v.evaluateJavascript(HIDE_ADS_JS, null)
+                                if (cookies) v.evaluateJavascript(HIDE_COOKIES_JS, null)
+                                canBack = v.canGoBack(); canFwd = v.canGoForward()
                             }
                             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                                 val sc = r.url.scheme
                                 return sc != "http" && sc != "https"
                             }
+                        }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(v: WebView, p: Int) { progress = p }
                         }
                         setDownloadListener { url, ua, cd, mime, _ -> startDownload(url, ua, cd, mime, this.url) }
                         loadUrl(STORES[0].second)

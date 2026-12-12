@@ -82,4 +82,9 @@
     <string name="store_my_sites">Saved pages</string>
     <string name="store_rename">Rename</string>
     <string name="store_name_hint">Name (optional)</string>
+    <string name="store_page_saved">Page saved</string>
+    <string name="store_page_removed">Page removed</string>
+    <string name="store_adblock_off_here">Off here</string>
+    <string name="store_cookies">Cookie banners</string>
+    <string name="store_autoopen">Open after download</string>
 </resources>

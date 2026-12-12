@@ -81,4 +81,9 @@
     <string name="store_my_sites">Gespeicherte Seiten</string>
     <string name="store_rename">Umbenennen</string>
     <string name="store_name_hint">Name (optional)</string>
+    <string name="store_page_saved">Seite gespeichert</string>
+    <string name="store_page_removed">Seite entfernt</string>
+    <string name="store_adblock_off_here">Hier aus</string>
+    <string name="store_cookies">Cookie-Banner</string>
+    <string name="store_autoopen">Nach Download öffnen</string>
 </resources>
