@@ -93,6 +93,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import java.io.File
+import androidx.core.content.FileProvider
 
 const val MC = "com.mojang.minecraftpe"
 val EXT = setOf("mcpack", "mcworld", "mcaddon", "mctemplate")
@@ -188,6 +189,9 @@ fun App(s: Settings) {
     var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var confirmSelected by remember { mutableStateOf(false) }
+    var shareList by remember { mutableStateOf<List<Pack>?>(null) }
+    var shareZip by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
     // Import-Warteschlange: Minecraft nimmt immer nur eine Datei auf einmal an
     var queue by remember { mutableStateOf<List<Pack>>(emptyList()) }
     var queueTotal by remember { mutableStateOf(0) }
@@ -414,6 +418,52 @@ fun App(s: Settings) {
         )
     }
 
+    shareList?.let { list ->
+        AlertDialog(
+            onDismissRequest = { if (!sharing) shareList = null },
+            title = { Text(stringResource(R.string.share_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(ctx.resources.getQuantityString(R.plurals.share_n_msg, list.size, list.size, formatSize(list.sumOf { it.size })))
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !sharing) { shareZip = !shareZip },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.share_zip))
+                            Text(stringResource(R.string.share_zip_sub), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = shareZip, onCheckedChange = { shareZip = it }, enabled = !sharing)
+                    }
+                    if (sharing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !sharing, onClick = {
+                    sharing = true
+                    val zip = shareZip
+                    scope.launch {
+                        val intent = withContext(Dispatchers.IO) {
+                            try { buildShareIntent(ctx, list, zip) } catch (_: Exception) { null }
+                        }
+                        sharing = false
+                        if (intent != null) {
+                            shareList = null
+                            selected = emptySet()
+                            ctx.startActivity(Intent.createChooser(intent, ctx.getString(R.string.share))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } else {
+                            Toast.makeText(ctx, R.string.share_failed, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }) { Text(stringResource(R.string.share)) }
+            },
+            dismissButton = { TextButton(enabled = !sharing, onClick = { shareList = null }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+
     if (confirmSelected) {
         AlertDialog(
             onDismissRequest = { confirmSelected = false },
@@ -476,6 +526,7 @@ fun App(s: Settings) {
                     navigationIcon = { TextButton(onClick = { selected = emptySet() }) { Text("✕", fontSize = 20.sp) } },
                     actions = {
                         TextButton(onClick = { selected = shown.map { it.uri }.toSet() }) { Text(stringResource(R.string.select_all)) }
+                        TextButton(onClick = { shareList = chosen }) { Text("📤", fontSize = 20.sp) }
                         TextButton(onClick = { startQueue(chosen) }) { Text("📥", fontSize = 20.sp) }
                         TextButton(onClick = { confirmSelected = true }) { Text("🗑️", fontSize = 20.sp) }
                     }
@@ -1713,4 +1764,51 @@ fun openInMc(ctx: Context, uri: Uri) {
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     }
+}
+
+// Kopiert die Dateien in den Cache (FileProvider), optional in eine ZIP, und baut den Teilen-Intent.
+// Direkt aus dem SAF-Ordner teilen klappt oft nicht, weil die Ziel-App dort keine Leserechte bekommt.
+fun buildShareIntent(ctx: Context, packs: List<Pack>, asZip: Boolean): Intent {
+    val dir = File(ctx.cacheDir, "share")
+    dir.deleteRecursively()
+    dir.mkdirs()
+    val names = HashSet<String>()
+    fun unique(n: String): String {
+        val safe = n.replace('/', '_').ifBlank { "file" }
+        if (names.add(safe.lowercase())) return safe
+        val base = safe.substringBeforeLast('.', safe)
+        val ext = safe.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        var i = 2
+        while (!names.add("$base ($i)$ext".lowercase())) i++
+        return "$base ($i)$ext"
+    }
+    val files = ArrayList<File>()
+    val out: File
+    if (asZip) {
+        out = File(dir, if (packs.size == 1) packs[0].file.substringBeforeLast('.') + ".zip" else "Packrat.zip")
+        ZipOutputStream(out.outputStream().buffered()).use { zos ->
+            zos.setLevel(0) // Packs sind schon gepackt
+            for (p in packs) {
+                zos.putNextEntry(ZipEntry(unique(p.file)))
+                ctx.contentResolver.openInputStream(p.uri)?.use { it.copyTo(zos) } ?: error("open failed")
+                zos.closeEntry()
+            }
+        }
+        files.add(out)
+    } else {
+        for (p in packs) {
+            val f = File(dir, unique(p.file))
+            ctx.contentResolver.openInputStream(p.uri)?.use { i -> f.outputStream().use { i.copyTo(it) } } ?: error("open failed")
+            files.add(f)
+        }
+    }
+    val uris = ArrayList(files.map { FileProvider.getUriForFile(ctx, ctx.packageName + ".share", it) })
+    val intent = if (uris.size == 1) {
+        Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+    } else {
+        Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+    }
+    intent.type = if (asZip) "application/zip" else "application/octet-stream"
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    return intent
 }

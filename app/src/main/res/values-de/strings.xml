@@ -90,4 +90,13 @@
     <string name="store_cookies">Cookie-Banner</string>
     <string name="store_autoopen">Nach Download öffnen</string>
     <string name="store_dark">Dunkel</string>
+    <string name="share">Teilen</string>
+    <string name="share_title">Dateien teilen</string>
+    <plurals name="share_n_msg">
+        <item quantity="one">%1$d Datei (%2$s) wird geteilt.</item>
+        <item quantity="other">%1$d Dateien (%2$s) werden geteilt.</item>
+    </plurals>
+    <string name="share_zip">In ZIP packen</string>
+    <string name="share_zip_sub">Eine ZIP statt einzelner Dateien. Hilft, wenn Apps .mcpack-Dateien ablehnen.</string>
+    <string name="share_failed">Dateien konnten nicht zum Teilen vorbereitet werden</string>
 </resources>

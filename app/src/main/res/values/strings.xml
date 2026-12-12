@@ -91,4 +91,13 @@
     <string name="store_cookies">Cookie banners</string>
     <string name="store_autoopen">Open after download</string>
     <string name="store_dark">Dark</string>
+    <string name="share">Share</string>
+    <string name="share_title">Share files</string>
+    <plurals name="share_n_msg">
+        <item quantity="one">%1$d file (%2$s) will be shared.</item>
+        <item quantity="other">%1$d files (%2$s) will be shared.</item>
+    </plurals>
+    <string name="share_zip">Pack into ZIP</string>
+    <string name="share_zip_sub">One ZIP instead of single files. Helps when apps refuse .mcpack files.</string>
+    <string name="share_failed">Couldn’t prepare the files for sharing</string>
 </resources>
