@@ -54,6 +54,9 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import java.io.ByteArrayInputStream
+import androidx.compose.foundation.horizontalScroll
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import java.net.HttpURLConnection
@@ -604,6 +607,84 @@ val STORES = listOf(
     "MCPEDL" to "https://mcpedl.com"
 )
 
+// Einfacher Werbeblocker: Anfragen an bekannte Werbe- und Tracking-Domains werden mit leerer Antwort beantwortet
+val AD_HOSTS = setOf(
+    "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
+    "googletagservices.com", "googletagmanager.com", "google-analytics.com", "adnxs.com", "adsrvr.org",
+    "taboola.com", "outbrain.com", "criteo.com", "criteo.net", "pubmatic.com", "rubiconproject.com",
+    "openx.net", "amazon-adsystem.com", "adform.net", "smartadserver.com", "casalemedia.com",
+    "indexww.com", "moatads.com", "scorecardresearch.com", "quantserve.com", "advertising.com",
+    "media.net", "yieldmo.com", "3lift.com", "sharethrough.com", "bidswitch.net", "contextweb.com",
+    "lijit.com", "sovrn.com", "teads.tv", "connatix.com", "adthrive.com", "mediavine.com",
+    "ezoic.net", "ezoic.com", "popads.net", "propellerads.com", "exoclick.com", "adsterra.com",
+    "juicyads.com", "trafficjunky.com", "hilltopads.net", "onclickads.net", "clickadu.com",
+    "revcontent.com", "mgid.com", "zemanta.com", "adroll.com", "hotjar.com", "adsafeprotected.com",
+    "serving-sys.com", "2mdn.net", "demdex.net", "everesttech.net", "tapad.com", "rlcdn.com"
+)
+
+// Peter Lowe's Ad and tracking server list (pgl.yoyo.org), Hosts-Format. Wird heruntergeladen,
+// im App-Speicher abgelegt und hoechstens einmal pro Woche aktualisiert. Ohne Netz gilt die eingebaute Liste.
+object AdList {
+    const val URL_LIST = "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext"
+    @Volatile var hosts: Set<String> = AD_HOSTS
+    @Volatile var loaded = 0
+
+    // Prueft den Host und alle uebergeordneten Domains (a.b.c.com -> b.c.com -> c.com)
+    fun isAd(host: String?): Boolean {
+        if (host == null) return false
+        var h = host.lowercase()
+        val set = hosts
+        while (true) {
+            if (h in set) return true
+            val i = h.indexOf('.')
+            if (i < 0) return false
+            h = h.substring(i + 1)
+        }
+    }
+
+    private fun parse(text: String): Set<String> {
+        val out = HashSet<String>(8192)
+        for (raw in text.lineSequence()) {
+            val line = raw.substringBefore('#').trim()
+            if (line.isEmpty()) continue
+            val host = line.split(Regex("\\s+")).last().lowercase()
+            if ('.' in host && host != "localhost" && host.none { it == '/' || it == ':' } &&
+                !host.all { it.isDigit() || it == '.' }) out.add(host)
+        }
+        return out
+    }
+
+    fun load(ctx: Context) {
+        val file = File(ctx.filesDir, "adlist.txt")
+        try {
+            val stale = !file.exists() || System.currentTimeMillis() - file.lastModified() > 7L * 24 * 3600 * 1000
+            if (stale) {
+                try {
+                    val c = URL(URL_LIST).openConnection() as HttpURLConnection
+                    c.connectTimeout = 15000; c.readTimeout = 30000
+                    if (c.responseCode == 200) {
+                        val tmp = File(ctx.filesDir, "adlist.tmp")
+                        c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                        // Nur uebernehmen, wenn die Datei plausibel gross ist
+                        if (tmp.length() > 10_000) tmp.copyTo(file, overwrite = true)
+                        tmp.delete()
+                    }
+                    c.disconnect()
+                } catch (_: Exception) {}
+            }
+            if (file.exists()) {
+                val set = parse(file.readText())
+                if (set.size > 500) { hosts = set + AD_HOSTS; loaded = set.size }
+            }
+        } catch (_: Exception) {}
+    }
+}
+
+// Versteckt uebrig gebliebene Werbeflaechen der bekannten Anzeigen-Skripte
+const val HIDE_ADS_JS = "(function(){var s=document.createElement('style');" +
+    "s.textContent='ins.adsbygoogle,.adsbygoogle,[id^=\\"google_ads_iframe\\"],iframe[src*=\\"doubleclick\\"]{display:none!important}';" +
+    "document.head&&document.head.appendChild(s);})();"
+
 fun applyMode(w: WebView, desktop: Boolean) {
     w.settings.userAgentString = if (desktop) DESKTOP_UA else null
     w.settings.useWideViewPort = desktop
@@ -617,6 +698,13 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
     var desktop by rememberSaveable { mutableStateOf(true) }
     var dl by remember { mutableStateOf<Triple<String, Long, Long>?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var adblock by rememberSaveable { mutableStateOf(true) }
+    var blocked by remember { mutableStateOf(0) }
+    var listSize by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { AdList.load(ctx) }
+        listSize = AdList.loaded
+    }
 
     fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
 
@@ -651,12 +739,19 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 STORES.forEach { (n, u) -> FilterChip(false, { web?.loadUrl(u) }, { Text(n) }) }
                 FilterChip(desktop, {
                     desktop = !desktop
                     web?.let { applyMode(it, desktop); it.reload() }
                 }, { Text("🖥 " + stringResource(R.string.store_desktop)) })
+                FilterChip(adblock, {
+                    adblock = !adblock
+                    web?.reload()
+                }, { Text("🛡 " + stringResource(R.string.store_adblock) + if (adblock && blocked > 0) " · $blocked" else "") })
+                if (listSize > 0) Text(stringResource(R.string.store_adlist, listSize),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
             }
             AndroidView(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -670,6 +765,16 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                         settings.displayZoomControls = false
                         applyMode(this, desktop)
                         webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
+                                if (adblock && AdList.isAd(r.url.host)) {
+                                    blocked++
+                                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                                }
+                                return null
+                            }
+                            override fun onPageFinished(v: WebView, u: String?) {
+                                if (adblock) v.evaluateJavascript(HIDE_ADS_JS, null)
+                            }
                             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                                 val sc = r.url.scheme
                                 return sc != "http" && sc != "https"

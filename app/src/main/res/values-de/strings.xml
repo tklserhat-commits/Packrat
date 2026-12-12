@@ -73,4 +73,6 @@
     <string name="store_downloading">Lade %1$s</string>
     <string name="store_saved">Gespeichert: %1$s</string>
     <string name="store_failed">Download fehlgeschlagen</string>
+    <string name="store_adblock">Werbeblocker</string>
+    <string name="store_adlist">Peter-Lowe-Liste: %1$d Hosts</string>
 </resources>
