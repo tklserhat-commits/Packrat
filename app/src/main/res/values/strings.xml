@@ -25,6 +25,8 @@
     <string name="display">Display</string>
     <string name="previews">Preview images</string>
     <string name="previews_sub">Shows the icon of the world or pack, if available</string>
+    <string name="summary">Show file count and size</string>
+    <string name="summary_sub">Above the list on the main screen</string>
     <string name="group">Group by type</string>
     <string name="group_sub">Worlds, resource packs etc. with headings</string>
     <string name="sort">Sort order</string>

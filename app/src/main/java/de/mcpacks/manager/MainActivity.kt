@@ -129,10 +129,11 @@ class Settings(private val prefs: SharedPreferences) {
     var grouped by mutableStateOf(prefs.getBoolean("grouped", true))
     var sortMode by mutableStateOf(prefs.getInt("sortMode", if (prefs.getBoolean("sortSize", false)) 1 else 0)) // 0 Name, 1 Groesse, 2 Datum
     var lang by mutableStateOf(prefs.getString("lang", "") ?: "")
+    var showSummary by mutableStateOf(prefs.getBoolean("showSummary", true))
     fun save() {
         prefs.edit().putInt("theme", theme).putBoolean("dynamic", dynamic)
             .putBoolean("previews", previews).putBoolean("grouped", grouped)
-            .putInt("sortMode", sortMode).putString("lang", lang).apply()
+            .putInt("sortMode", sortMode).putString("lang", lang).putBoolean("showSummary", showSummary).apply()
     }
 }
 
@@ -452,6 +453,7 @@ fun App(s: Settings) {
         SettingsScreen(
             s = s,
             folder = treeUri?.let { Uri.decode(it).substringAfterLast(':') } ?: stringResource(R.string.not_selected),
+            summary = stringResource(R.string.total_size, packs.size, formatSize(packs.sumOf { it.size })),
             onBack = { showSettings = false },
             onPick = { treeLauncher.launch(null) },
             onForget = {
@@ -511,7 +513,7 @@ fun App(s: Settings) {
                         if (shown.size != packs.size)
                             " · " + stringResource(R.string.total_shown, shown.size, formatSize(shown.sumOf { it.size }))
                         else ""
-                    Text(sum, style = MaterialTheme.typography.bodySmall,
+                    if (s.showSummary) Text(sum, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
                 }
@@ -1057,7 +1059,7 @@ fun downloadToFolder(
 }
 
 @Composable
-fun SettingsScreen(s: Settings, folder: String, onBack: () -> Unit, onPick: () -> Unit, onForget: () -> Unit) {
+fun SettingsScreen(s: Settings, folder: String, summary: String, onBack: () -> Unit, onPick: () -> Unit, onForget: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -1081,6 +1083,8 @@ fun SettingsScreen(s: Settings, folder: String, onBack: () -> Unit, onPick: () -
             }
 
             SectionTitle(stringResource(R.string.display))
+            SettingSwitch(stringResource(R.string.summary), stringResource(R.string.summary_sub), s.showSummary) { s.showSummary = it; s.save() }
+            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SettingSwitch(stringResource(R.string.previews), stringResource(R.string.previews_sub), s.previews) { s.previews = it; s.save() }
             SettingSwitch(stringResource(R.string.group), stringResource(R.string.group_sub), s.grouped) { s.grouped = it; s.save() }
             Text(stringResource(R.string.sort), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp))
