@@ -79,4 +79,5 @@
     <string name="store_custom">Own page</string>
     <string name="store_custom_hint">Web address</string>
     <string name="store_open">Open</string>
+    <string name="store_my_sites">Saved pages</string>
 </resources>

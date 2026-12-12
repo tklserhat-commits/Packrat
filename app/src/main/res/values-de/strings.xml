@@ -78,4 +78,5 @@
     <string name="store_custom">Eigene Seite</string>
     <string name="store_custom_hint">Webadresse</string>
     <string name="store_open">Öffnen</string>
+    <string name="store_my_sites">Gespeicherte Seiten</string>
 </resources>

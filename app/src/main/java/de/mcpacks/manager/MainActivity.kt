@@ -687,6 +687,9 @@ const val HIDE_ADS_JS = "(function(){var s=document.createElement('style');" +
     "s.textContent='ins.adsbygoogle,.adsbygoogle,[id^=google_ads_iframe],iframe[src*=doubleclick]{display:none!important}';" +
     "document.head&&document.head.appendChild(s);})();"
 
+fun normUrl(s: String): String { val u = s.trim(); return if (u.contains("://")) u else "https://$u" }
+fun siteLabel(u: String): String = (Uri.parse(u).host ?: u).removePrefix("www.")
+
 fun applyMode(w: WebView, desktop: Boolean) {
     w.settings.userAgentString = if (desktop) DESKTOP_UA else null
     w.settings.useWideViewPort = desktop
@@ -705,6 +708,14 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
     var listSize by remember { mutableStateOf(0) }
     var showUrl by remember { mutableStateOf(false) }
     var customUrl by rememberSaveable { mutableStateOf("") }
+    val sp = remember { ctx.getSharedPreferences("p", Context.MODE_PRIVATE) }
+    var sites by remember {
+        mutableStateOf(try {
+            val a = JSONArray(sp.getString("sites", "[]"))
+            List(a.length()) { a.getString(it) }
+        } catch (_: Exception) { emptyList<String>() })
+    }
+    fun saveSites(l: List<String>) { sites = l; sp.edit().putString("sites", JSONArray(l).toString()).apply() }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { AdList.load(ctx) }
         listSize = AdList.loaded
@@ -735,10 +746,10 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
     }
 
     if (showUrl) {
-        fun go() {
-            var u = customUrl.trim()
-            if (u.isEmpty()) return
-            if (!u.contains("://")) u = "https://$u"
+        fun go(save: Boolean) {
+            if (customUrl.isBlank()) return
+            val u = normUrl(customUrl)
+            if (save && u !in sites) saveSites(sites + u)
             web?.loadUrl(u)
             showUrl = false
         }
@@ -746,11 +757,28 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
             onDismissRequest = { showUrl = false },
             title = { Text(stringResource(R.string.store_custom)) },
             text = {
-                OutlinedTextField(customUrl, { customUrl = it }, singleLine = true,
-                    label = { Text(stringResource(R.string.store_custom_hint)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(customUrl, { customUrl = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.store_custom_hint)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                    if (sites.isNotEmpty()) {
+                        Text(stringResource(R.string.store_my_sites), style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.outline)
+                        sites.forEach { u ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(siteLabel(u), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                TextButton(onClick = { saveSites(sites - u) }) { Text("✕") }
+                            }
+                        }
+                    }
+                }
             },
-            confirmButton = { TextButton(enabled = customUrl.isNotBlank(), onClick = { go() }) { Text(stringResource(R.string.store_open)) } },
+            confirmButton = {
+                Row {
+                    TextButton(enabled = customUrl.isNotBlank(), onClick = { go(true) }) { Text(stringResource(R.string.save)) }
+                    TextButton(enabled = customUrl.isNotBlank(), onClick = { go(false) }) { Text(stringResource(R.string.store_open)) }
+                }
+            },
             dismissButton = { TextButton(onClick = { showUrl = false }) { Text(stringResource(R.string.cancel)) } }
         )
     }
@@ -767,6 +795,7 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 STORES.forEach { (n, u) -> FilterChip(false, { web?.loadUrl(u) }, { Text(n) }) }
+                sites.forEach { u -> FilterChip(false, { web?.loadUrl(u) }, { Text(siteLabel(u)) }) }
                 FilterChip(desktop, {
                     desktop = !desktop
                     web?.let { applyMode(it, desktop); it.reload() }
