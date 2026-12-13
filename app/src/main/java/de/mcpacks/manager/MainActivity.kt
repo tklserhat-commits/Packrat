@@ -684,7 +684,11 @@ val AD_HOSTS = setOf(
 // Peter Lowe's Ad and tracking server list (pgl.yoyo.org), Hosts-Format. Wird heruntergeladen,
 // im App-Speicher abgelegt und hoechstens einmal pro Woche aktualisiert. Ohne Netz gilt die eingebaute Liste.
 object AdList {
-    const val URL_LIST = "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext"
+    // Datei -> URL. Die erste Datei bleibt adlist.txt, damit schon geladene Listen weiter genutzt werden.
+    val LISTS = listOf(
+        "adlist.txt" to "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
+        "adlist2.txt" to "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+    )
     @Volatile var hosts: Set<String> = AD_HOSTS
     @Volatile var loaded = 0
 
@@ -714,35 +718,47 @@ object AdList {
     }
 
     fun load(ctx: Context) {
-        val file = File(ctx.filesDir, "adlist.txt")
-        try {
-            val stale = !file.exists() || System.currentTimeMillis() - file.lastModified() > 7L * 24 * 3600 * 1000
-            if (stale) {
-                try {
-                    val c = URL(URL_LIST).openConnection() as HttpURLConnection
-                    c.connectTimeout = 15000; c.readTimeout = 30000
-                    if (c.responseCode == 200) {
-                        val tmp = File(ctx.filesDir, "adlist.tmp")
-                        c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
-                        // Nur uebernehmen, wenn die Datei plausibel gross ist
-                        if (tmp.length() > 10_000) tmp.copyTo(file, overwrite = true)
-                        tmp.delete()
-                    }
-                    c.disconnect()
-                } catch (_: Exception) {}
-            }
-            if (file.exists()) {
-                val set = parse(file.readText())
-                if (set.size > 500) { hosts = set + AD_HOSTS; loaded = set.size }
-            }
-        } catch (_: Exception) {}
+        val all = HashSet<String>(100_000)
+        for ((name, url) in LISTS) {
+            try {
+                val file = File(ctx.filesDir, name)
+                val stale = !file.exists() || System.currentTimeMillis() - file.lastModified() > 7L * 24 * 3600 * 1000
+                if (stale) {
+                    try {
+                        val c = URL(url).openConnection() as HttpURLConnection
+                        c.connectTimeout = 15000; c.readTimeout = 30000
+                        if (c.responseCode == 200) {
+                            val tmp = File(ctx.filesDir, "$name.tmp")
+                            c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                            // Nur uebernehmen, wenn die Datei plausibel gross ist
+                            if (tmp.length() > 10_000) tmp.copyTo(file, overwrite = true)
+                            tmp.delete()
+                        }
+                        c.disconnect()
+                    } catch (_: Exception) {}
+                }
+                if (file.exists()) {
+                    val set = parse(file.readText())
+                    if (set.size > 500) all.addAll(set)
+                }
+            } catch (_: Exception) {}
+        }
+        if (all.size > 500) { hosts = all + AD_HOSTS; loaded = all.size }
     }
 }
 
 // Versteckt uebrig gebliebene Werbeflaechen der bekannten Anzeigen-Skripte
-const val HIDE_ADS_JS = "(function(){var s=document.createElement('style');" +
-    "s.textContent='ins.adsbygoogle,.adsbygoogle,[id^=google_ads_iframe],iframe[src*=doubleclick]{display:none!important}';" +
-    "document.head&&document.head.appendChild(s);})();"
+const val HIDE_ADS_JS = "(function(){if(document.getElementById('lyr-ads'))return;" +
+    "var a=['ins.adsbygoogle','[class*=adsbygoogle]','[id*=google_ads]','[id^=div-gpt-ad]','[id^=aswift]'," +
+    "'iframe[src*=doubleclick]','iframe[src*=googlesyndication]','iframe[src*=adnxs]','iframe[src*=amazon-adsystem]'," +
+    "'[data-ad-slot]','[data-ad-unit]','[data-ad-client]','[data-google-query-id]','[aria-label=Advertisement]'," +
+    "'[id^=ad-]','[id^=ad_]','[class^=ad-]','[class*=\" ad-\"]','[class^=ad_]','[class*=\" ad_\"]'," +
+    "'[class~=ad]','[class~=ads]','[class~=advert]','[class~=advertisement]','[id=ads]','[id=ad]'," +
+    "'[class*=ezoic]','[id*=ezoic]','[class*=mediavine]','[id*=mediavine]','[class*=adthrive]','[id*=adthrive]'," +
+    "'[class*=taboola]','[id*=taboola]','[class*=outbrain]','[id*=outbrain]'];" +
+    "var s=document.createElement('style');s.id='lyr-ads';" +
+    "s.textContent=a.join(',')+'{display:none!important;height:0!important;min-height:0!important}';" +
+    "(document.head||document.documentElement).appendChild(s);})();"
 
 fun normUrl(s: String): String { val u = s.trim(); return if (u.contains("://")) u else "https://$u" }
 fun hostOf(u: String): String = (Uri.parse(u).host ?: "").removePrefix("www.")
@@ -1000,6 +1016,7 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.setSupportMultipleWindows(true)
                         settings.setSupportZoom(true)
                         settings.builtInZoomControls = true
                         settings.displayZoomControls = false
@@ -1016,6 +1033,7 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                             }
                             override fun onPageStarted(v: WebView, u: String?, f: Bitmap?) {
                                 curUrl = u ?: ""
+                                if (adblock && !noBlock(hostOf(curUrl), exceptions)) v.evaluateJavascript(HIDE_ADS_JS, null)
                             }
                             override fun doUpdateVisitedHistory(v: WebView, u: String?, isReload: Boolean) {
                                 if (u != null) curUrl = u
@@ -1023,6 +1041,7 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                             }
                             override fun onPageCommitVisible(v: WebView, u: String?) {
                                 if (darkWeb) v.evaluateJavascript(DARK_JS, null)
+                                if (adblock && !noBlock(hostOf(curUrl), exceptions)) v.evaluateJavascript(HIDE_ADS_JS, null)
                             }
                             override fun onPageFinished(v: WebView, u: String?) {
                                 val free = noBlock(hostOf(curUrl), exceptions)
@@ -1033,11 +1052,31 @@ fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onD
                             }
                             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                                 val sc = r.url.scheme
-                                return sc != "http" && sc != "https"
+                                if (sc != "http" && sc != "https") return true
+                                // Weiterleitungen und Klicks auf Werbe-Hosts abfangen
+                                if (adblock && !noBlock(hostOf(curUrl), exceptions) && AdList.isAd(r.url.host)) { blocked++; return true }
+                                return false
                             }
                         }
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(v: WebView, p: Int) { progress = p }
+                            // Neue Fenster: Werbe-Popups verwerfen, echte Links im selben Fenster oeffnen
+                            override fun onCreateWindow(v: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
+                                val tmp = WebView(v.context)
+                                tmp.webViewClient = object : WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(t: WebView, r: WebResourceRequest): Boolean {
+                                        val web = r.url.scheme == "http" || r.url.scheme == "https"
+                                        val ad = adblock && !noBlock(hostOf(curUrl), exceptions) && AdList.isAd(r.url.host)
+                                        if (ad) blocked++
+                                        else if (web && (isUserGesture || !adblock)) v.loadUrl(r.url.toString())
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post { t.destroy() }
+                                        return true
+                                    }
+                                }
+                                (resultMsg.obj as WebView.WebViewTransport).webView = tmp
+                                resultMsg.sendToTarget()
+                                return true
+                            }
                         }
                         setDownloadListener { url, ua, cd, mime, _ -> startDownload(url, ua, cd, mime, this.url) }
                         loadUrl(STORES[0].second)
