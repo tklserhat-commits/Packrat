@@ -30,8 +30,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -52,20 +50,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.viewinterop.AndroidView
-import android.view.ViewGroup
-import android.webkit.CookieManager
-import android.webkit.URLUtil
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import java.io.ByteArrayInputStream
-import androidx.compose.foundation.horizontalScroll
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import java.net.HttpURLConnection
-import java.net.URL
-import kotlinx.coroutines.CoroutineScope
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -131,12 +115,10 @@ class Settings(private val prefs: SharedPreferences) {
     var sortMode by mutableStateOf(prefs.getInt("sortMode", if (prefs.getBoolean("sortSize", false)) 1 else 0)) // 0 Name, 1 Groesse, 2 Datum
     var lang by mutableStateOf(prefs.getString("lang", "") ?: "")
     var showSummary by mutableStateOf(prefs.getBoolean("showSummary", true))
-    var showStoreButton by mutableStateOf(prefs.getBoolean("showStoreButton", true))
     fun save() {
         prefs.edit().putInt("theme", theme).putBoolean("dynamic", dynamic)
             .putBoolean("previews", previews).putBoolean("grouped", grouped)
-            .putInt("sortMode", sortMode).putString("lang", lang).putBoolean("showSummary", showSummary)
-            .putBoolean("showStoreButton", showStoreButton).apply()
+            .putInt("sortMode", sortMode).putString("lang", lang).putBoolean("showSummary", showSummary).apply()
     }
 }
 
@@ -205,8 +187,6 @@ fun App(s: Settings) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    var showStore by rememberSaveable { mutableStateOf(false) }
-    var storeDirty by remember { mutableStateOf(false) }
     var treeUri by remember { mutableStateOf(prefs.getString("tree", null)) }
 
     var fileUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
@@ -493,14 +473,7 @@ fun App(s: Settings) {
         )
     }
 
-    if (showStore) {
-        StoreScreen(
-            treeUri = treeUri, scope = scope,
-            onBack = { showStore = false; if (storeDirty) { storeDirty = false; refreshing = true } },
-            // Fertig, waehrend der Store noch offen ist -> beim Verlassen neu einlesen, sonst sofort
-            onDownloaded = { if (showStore) { storeDirty = true } else { refreshing = true } }
-        )
-    } else if (showSettings) {
+    if (showSettings) {
         BackHandler { showSettings = false }
         SettingsScreen(
             s = s,
@@ -537,7 +510,6 @@ fun App(s: Settings) {
                     actions = {
                         TextButton(onClick = { treeLauncher.launch(null) }) { Text("📁", fontSize = 20.sp) }
                         TextButton(onClick = { filesLauncher.launch(arrayOf("*/*")) }) { Text("➕", fontSize = 20.sp) }
-                        if (s.showStoreButton) TextButton(onClick = { showStore = true }) { Text("🛒", fontSize = 20.sp) }
                         TextButton(onClick = { showSettings = true }) { Text("⚙️", fontSize = 20.sp) }
                     }
                 )
@@ -660,496 +632,6 @@ fun App(s: Settings) {
     }
 }
 
-const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-val STORES = listOf(
-    "CurseForge" to "https://www.curseforge.com/minecraft-bedrock/addons",
-    "MCPEDL" to "https://mcpedl.com"
-)
-
-// Einfacher Werbeblocker: Anfragen an bekannte Werbe- und Tracking-Domains werden mit leerer Antwort beantwortet
-val AD_HOSTS = setOf(
-    "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com",
-    "googletagservices.com", "googletagmanager.com", "google-analytics.com", "adnxs.com", "adsrvr.org",
-    "taboola.com", "outbrain.com", "criteo.com", "criteo.net", "pubmatic.com", "rubiconproject.com",
-    "openx.net", "amazon-adsystem.com", "adform.net", "smartadserver.com", "casalemedia.com",
-    "indexww.com", "moatads.com", "scorecardresearch.com", "quantserve.com", "advertising.com",
-    "media.net", "yieldmo.com", "3lift.com", "sharethrough.com", "bidswitch.net", "contextweb.com",
-    "lijit.com", "sovrn.com", "teads.tv", "connatix.com", "adthrive.com", "mediavine.com",
-    "ezoic.net", "ezoic.com", "popads.net", "propellerads.com", "exoclick.com", "adsterra.com",
-    "juicyads.com", "trafficjunky.com", "hilltopads.net", "onclickads.net", "clickadu.com",
-    "revcontent.com", "mgid.com", "zemanta.com", "adroll.com", "hotjar.com", "adsafeprotected.com",
-    "serving-sys.com", "2mdn.net", "demdex.net", "everesttech.net", "tapad.com", "rlcdn.com"
-)
-
-// Peter Lowe's Ad and tracking server list (pgl.yoyo.org), Hosts-Format. Wird heruntergeladen,
-// im App-Speicher abgelegt und hoechstens einmal pro Woche aktualisiert. Ohne Netz gilt die eingebaute Liste.
-object AdList {
-    // Datei -> URL. Die erste Datei bleibt adlist.txt, damit schon geladene Listen weiter genutzt werden.
-    val LISTS = listOf(
-        "adlist.txt" to "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
-        "adlist2.txt" to "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
-    )
-    @Volatile var hosts: Set<String> = AD_HOSTS
-    @Volatile var loaded = 0
-
-    // Prueft den Host und alle uebergeordneten Domains (a.b.c.com -> b.c.com -> c.com)
-    fun isAd(host: String?): Boolean {
-        if (host == null) return false
-        var h = host.lowercase()
-        val set = hosts
-        while (true) {
-            if (h in set) return true
-            val i = h.indexOf('.')
-            if (i < 0) return false
-            h = h.substring(i + 1)
-        }
-    }
-
-    private fun parse(text: String): Set<String> {
-        val out = HashSet<String>(8192)
-        for (raw in text.lineSequence()) {
-            val line = raw.substringBefore('#').trim()
-            if (line.isEmpty()) continue
-            val host = line.split(Regex("\\s+")).last().lowercase()
-            if ('.' in host && host != "localhost" && host.none { it == '/' || it == ':' } &&
-                !host.all { it.isDigit() || it == '.' }) out.add(host)
-        }
-        return out
-    }
-
-    fun load(ctx: Context) {
-        val all = HashSet<String>(100_000)
-        for ((name, url) in LISTS) {
-            try {
-                val file = File(ctx.filesDir, name)
-                val stale = !file.exists() || System.currentTimeMillis() - file.lastModified() > 7L * 24 * 3600 * 1000
-                if (stale) {
-                    try {
-                        val c = URL(url).openConnection() as HttpURLConnection
-                        c.connectTimeout = 15000; c.readTimeout = 30000
-                        if (c.responseCode == 200) {
-                            val tmp = File(ctx.filesDir, "$name.tmp")
-                            c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
-                            // Nur uebernehmen, wenn die Datei plausibel gross ist
-                            if (tmp.length() > 10_000) tmp.copyTo(file, overwrite = true)
-                            tmp.delete()
-                        }
-                        c.disconnect()
-                    } catch (_: Exception) {}
-                }
-                if (file.exists()) {
-                    val set = parse(file.readText())
-                    if (set.size > 500) all.addAll(set)
-                }
-            } catch (_: Exception) {}
-        }
-        if (all.size > 500) { hosts = all + AD_HOSTS; loaded = all.size }
-    }
-}
-
-// Versteckt uebrig gebliebene Werbeflaechen der bekannten Anzeigen-Skripte
-const val HIDE_ADS_JS = "(function(){if(document.getElementById('lyr-ads'))return;" +
-    "var a=['ins.adsbygoogle','[class*=adsbygoogle]','[id*=google_ads]','[id^=div-gpt-ad]','[id^=aswift]'," +
-    "'iframe[src*=doubleclick]','iframe[src*=googlesyndication]','iframe[src*=adnxs]','iframe[src*=amazon-adsystem]'," +
-    "'[data-ad-slot]','[data-ad-unit]','[data-ad-client]','[data-google-query-id]','[aria-label=Advertisement]'," +
-    "'[id^=ad-]','[id^=ad_]','[class^=ad-]','[class*=\" ad-\"]','[class^=ad_]','[class*=\" ad_\"]'," +
-    "'[class~=ad]','[class~=ads]','[class~=advert]','[class~=advertisement]','[id=ads]','[id=ad]'," +
-    "'[class*=ezoic]','[id*=ezoic]','[class*=mediavine]','[id*=mediavine]','[class*=adthrive]','[id*=adthrive]'," +
-    "'[class*=taboola]','[id*=taboola]','[class*=outbrain]','[id*=outbrain]'];" +
-    "var s=document.createElement('style');s.id='lyr-ads';" +
-    "s.textContent=a.join(',')+'{display:none!important;height:0!important;min-height:0!important}';" +
-    "(document.head||document.documentElement).appendChild(s);})();"
-
-fun normUrl(s: String): String { val u = s.trim(); return if (u.contains("://")) u else "https://$u" }
-fun hostOf(u: String): String = (Uri.parse(u).host ?: "").removePrefix("www.")
-fun siteLabel(u: String): String = (Uri.parse(u).host ?: u).removePrefix("www.")
-data class Site(val name: String, val url: String) { val label: String get() = name.ifBlank { siteLabel(url) } }
-
-// Versteckt gaengige Cookie-Banner (nur Ausblenden, kein Klick auf "Akzeptieren")
-const val HIDE_COOKIES_JS = "(function(){var a=['#onetrust-consent-sdk','#onetrust-banner-sdk','#CybotCookiebotDialog'," +
-    "'.qc-cmp2-container','.fc-consent-root','#cookiebanner','.cc-window','.cookie-banner','.cookie-consent'," +
-    "'.cookie-notice','#cookie-banner','#cookie-notice','#cookie-consent','[id*=cookie-banner]'," +
-    "'[class*=cookie-banner]','[id*=cookie-consent]','[class*=cookie-consent]'];" +
-    "var s=document.createElement('style');" +
-    "s.textContent=a.map(function(x){return x+':not(html):not(body)'}).join(',')+'{display:none!important}';" +
-    "document.head&&document.head.appendChild(s);})();"
-
-// Dunkle Darstellung fuer Webseiten (wie Dark Reader im Filter-Modus): Seite invertieren, Bilder/Videos zurueckdrehen
-const val DARK_JS = "(function(){if(document.getElementById('lyr-dark'))return;" +
-    "var s=document.createElement('style');s.id='lyr-dark';" +
-    "s.textContent='html{background:#fff!important;filter:invert(1) hue-rotate(180deg)!important}" +
-    "img,picture,video,canvas,iframe,svg image{filter:invert(1) hue-rotate(180deg)!important}';" +
-    "(document.head||document.documentElement).appendChild(s);})();"
-
-// Link-Weiterleiter mit Werbeblocker-Erkennung: dort Blocker und Banner-Ausblenden nicht eingreifen lassen
-val ADLINK_HOSTS = setOf(
-    "linkvertise.com", "link-to.net", "link-center.net", "link-target.net", "direct-link.net", "up-to-down.net",
-    "linkvertise.download", "adf.ly", "ouo.io", "ouo.press", "shrinkme.io", "shrinkearn.com", "exe.io", "fc.lc",
-    "gplinks.co", "bc.vc", "adshrink.it", "cuty.io", "droplink.co", "shorte.st", "sub2unlock.com"
-)
-fun noBlock(host: String, ex: Set<String>): Boolean =
-    host in ex || ADLINK_HOSTS.any { host == it || host.endsWith("." + it) }
-
-fun applyMode(w: WebView, desktop: Boolean) {
-    w.settings.userAgentString = if (desktop) DESKTOP_UA else null
-    w.settings.useWideViewPort = desktop
-    w.settings.loadWithOverviewMode = desktop
-}
-
-@Composable
-fun StoreScreen(treeUri: String?, scope: CoroutineScope, onBack: () -> Unit, onDownloaded: () -> Unit) {
-    val ctx = LocalContext.current
-    var web by remember { mutableStateOf<WebView?>(null) }
-    var desktop by rememberSaveable { mutableStateOf(true) }
-    var dl by remember { mutableStateOf<Triple<String, Long, Long>?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var adblock by rememberSaveable { mutableStateOf(true) }
-    var blocked by remember { mutableStateOf(0) }
-    var listSize by remember { mutableStateOf(0) }
-    var showUrl by remember { mutableStateOf(false) }
-    var customUrl by rememberSaveable { mutableStateOf("") }
-    var customName by rememberSaveable { mutableStateOf("") }
-    var renaming by remember { mutableStateOf<Site?>(null) }
-    var renameText by remember { mutableStateOf("") }
-    val sp = remember { ctx.getSharedPreferences("p", Context.MODE_PRIVATE) }
-    var sites by remember {
-        mutableStateOf(try {
-            val a = JSONArray(sp.getString("sites", "[]"))
-            List(a.length()) { i ->
-                val o = a.get(i)
-                if (o is JSONObject) Site(o.optString("n"), o.getString("u")) else Site("", o.toString())
-            }
-        } catch (_: Exception) { emptyList<Site>() })
-    }
-    fun saveSites(l: List<Site>) {
-        sites = l
-        val arr = JSONArray()
-        l.forEach { arr.put(JSONObject().put("n", it.name).put("u", it.url)) }
-        sp.edit().putString("sites", arr.toString()).apply()
-    }
-    var cookies by rememberSaveable { mutableStateOf(true) }
-    var autoOpen by remember { mutableStateOf(sp.getBoolean("autoopen", false)) }
-    var exceptions by remember { mutableStateOf(sp.getStringSet("adexc", emptySet())?.toSet() ?: emptySet()) }
-    var curUrl by remember { mutableStateOf("") }
-    var canBack by remember { mutableStateOf(false) }
-    var canFwd by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf(100) }
-    val sysDark = isSystemInDarkTheme()
-    var darkWeb by remember { mutableStateOf(if (sp.contains("darkweb")) sp.getBoolean("darkweb", false) else sysDark) }
-    fun setExceptions(x: Set<String>) { exceptions = x; sp.edit().putStringSet("adexc", HashSet(x)).apply() }
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { AdList.load(ctx) }
-        listSize = AdList.loaded
-    }
-
-    fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-
-    fun savePage() {
-        val u = curUrl
-        if (!u.startsWith("http")) return
-        if (sites.any { it.url == u }) {
-            saveSites(sites.filter { it.url != u })
-            toast(ctx.getString(R.string.store_page_removed))
-        } else {
-            val t = (web?.title ?: "").split(" - ", " | ", " – ").first().trim().take(24)
-            saveSites(sites + Site(t, u))
-            toast(ctx.getString(R.string.store_page_saved))
-        }
-    }
-
-    fun startDownload(url: String, ua: String, cd: String?, mime: String?, referer: String?) {
-        if (!url.startsWith("http")) return
-        if (treeUri == null) { toast(ctx.getString(R.string.store_no_folder)); return }
-        if (busy) return
-        val wanted = URLUtil.guessFileName(url, cd, mime).replace(Regex("[\\\\/:*?\"<>|]"), "_")
-        busy = true; dl = Triple(wanted, 0L, -1L)
-        scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                downloadToFolder(ctx, Uri.parse(treeUri), wanted, url, ua, referer) { d, t -> dl = Triple(wanted, d, t) }
-            }
-            busy = false; dl = null
-            if (saved != null) {
-                toast(ctx.getString(R.string.store_saved, saved)); onDownloaded()
-                if (autoOpen && saved.substringAfterLast('.', "").lowercase() in EXT) {
-                    val uri = withContext(Dispatchers.IO) {
-                        DocumentFile.fromTreeUri(ctx, Uri.parse(treeUri))?.findFile(saved)?.uri
-                    }
-                    if (uri != null) openInMc(ctx, uri)
-                }
-            } else toast(ctx.getString(R.string.store_failed))
-        }
-    }
-
-    DisposableEffect(Unit) { onDispose { web?.destroy() } }
-    BackHandler {
-        val w = web
-        if (w != null && w.canGoBack()) w.goBack() else onBack()
-    }
-
-    if (showUrl) {
-        fun go(save: Boolean) {
-            if (customUrl.isBlank()) return
-            val u = normUrl(customUrl)
-            if (save) {
-                val old = sites.find { it.url == u }
-                val site = Site(customName.trim().ifBlank { old?.name ?: "" }, u)
-                saveSites(if (old != null) sites.map { if (it.url == u) site else it } else sites + site)
-            }
-            web?.loadUrl(u)
-            showUrl = false
-        }
-        AlertDialog(
-            onDismissRequest = { showUrl = false },
-            title = { Text(stringResource(R.string.store_custom)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(customUrl, { customUrl = it }, singleLine = true,
-                        label = { Text(stringResource(R.string.store_custom_hint)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-                    OutlinedTextField(customName, { customName = it }, singleLine = true,
-                        label = { Text(stringResource(R.string.store_name_hint)) })
-                    if (sites.isNotEmpty()) {
-                        Text(stringResource(R.string.store_my_sites), style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.outline)
-                        sites.forEach { site ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(site.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                TextButton(onClick = { renameText = site.name; renaming = site }) { Text("✏") }
-                                TextButton(onClick = { saveSites(sites - site) }) { Text("✕") }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Row {
-                    TextButton(enabled = customUrl.isNotBlank(), onClick = { go(true) }) { Text(stringResource(R.string.save)) }
-                    TextButton(enabled = customUrl.isNotBlank(), onClick = { go(false) }) { Text(stringResource(R.string.store_open)) }
-                }
-            },
-            dismissButton = { TextButton(onClick = { showUrl = false }) { Text(stringResource(R.string.cancel)) } }
-        )
-    }
-
-    renaming?.let { r ->
-        AlertDialog(
-            onDismissRequest = { renaming = null },
-            title = { Text(stringResource(R.string.store_rename)) },
-            text = {
-                OutlinedTextField(renameText, { renameText = it }, singleLine = true,
-                    label = { Text(stringResource(R.string.store_name_hint)) })
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    saveSites(sites.map { if (it.url == r.url) Site(renameText.trim(), r.url) else it })
-                    renaming = null
-                }) { Text(stringResource(R.string.save)) }
-            },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text(stringResource(R.string.cancel)) } }
-        )
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.store), fontWeight = FontWeight.Bold) },
-                navigationIcon = { TextButton(onClick = onBack) { Text("←", fontSize = 24.sp) } }
-            )
-        }
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                STORES.forEach { (n, u) -> FilterChip(false, { web?.loadUrl(u) }, { Text(n) }) }
-                sites.forEach { site -> FilterChip(false, { web?.loadUrl(site.url) }, { Text(site.label) }) }
-                FilterChip(desktop, {
-                    desktop = !desktop
-                    web?.let { applyMode(it, desktop); it.reload() }
-                }, { Text("🖥 " + stringResource(R.string.store_desktop)) })
-                FilterChip(adblock, {
-                    adblock = !adblock
-                    web?.reload()
-                }, { Text("🛡 " + stringResource(R.string.store_adblock) + if (adblock && blocked > 0) " · $blocked" else "") })
-                if (adblock && hostOf(curUrl).isNotEmpty()) {
-                    val off = noBlock(hostOf(curUrl), exceptions)
-                    FilterChip(off, {
-                        val h = hostOf(curUrl)
-                        setExceptions(if (h in exceptions) exceptions - h else exceptions + h)
-                        web?.reload()
-                    }, { Text("⏸ " + stringResource(R.string.store_adblock_off_here)) })
-                }
-                FilterChip(cookies, {
-                    cookies = !cookies
-                    web?.reload()
-                }, { Text("🍪 " + stringResource(R.string.store_cookies)) })
-                FilterChip(darkWeb, {
-                    darkWeb = !darkWeb
-                    sp.edit().putBoolean("darkweb", darkWeb).apply()
-                    web?.reload()
-                }, { Text("🌙 " + stringResource(R.string.store_dark)) })
-                FilterChip(autoOpen, {
-                    autoOpen = !autoOpen
-                    sp.edit().putBoolean("autoopen", autoOpen).apply()
-                }, { Text("▶ " + stringResource(R.string.store_autoopen)) })
-                FilterChip(false, { customUrl = ""; customName = ""; showUrl = true }, { Text("🔗 " + stringResource(R.string.store_custom)) })
-                if (listSize > 0) Text(stringResource(R.string.store_adlist, listSize),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { web?.goBack() }, enabled = canBack) { Text("◀") }
-                IconButton(onClick = { web?.goForward() }, enabled = canFwd) { Text("▶") }
-                IconButton(onClick = { web?.reload() }) { Text("⟳") }
-                Text(curUrl.removePrefix("https://").removePrefix("http://").removePrefix("www."),
-                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                        .clickable { customUrl = curUrl; customName = ""; showUrl = true }
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                IconButton(onClick = { savePage() }, enabled = curUrl.startsWith("http")) {
-                    Text(if (sites.any { it.url == curUrl }) "★" else "☆", fontSize = 20.sp)
-                }
-            }
-            if (progress < 100) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-            AndroidView(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                factory = { c ->
-                    WebView(c).apply {
-                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.setSupportMultipleWindows(true)
-                        settings.setSupportZoom(true)
-                        settings.builtInZoomControls = true
-                        settings.displayZoomControls = false
-                        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        applyMode(this, desktop)
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
-                                if (adblock && !noBlock(hostOf(curUrl), exceptions) && AdList.isAd(r.url.host)) {
-                                    blocked++
-                                    return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                                }
-                                return null
-                            }
-                            override fun onPageStarted(v: WebView, u: String?, f: Bitmap?) {
-                                curUrl = u ?: ""
-                                if (adblock && !noBlock(hostOf(curUrl), exceptions)) v.evaluateJavascript(HIDE_ADS_JS, null)
-                            }
-                            override fun doUpdateVisitedHistory(v: WebView, u: String?, isReload: Boolean) {
-                                if (u != null) curUrl = u
-                                canBack = v.canGoBack(); canFwd = v.canGoForward()
-                            }
-                            override fun onPageCommitVisible(v: WebView, u: String?) {
-                                if (darkWeb) v.evaluateJavascript(DARK_JS, null)
-                                if (adblock && !noBlock(hostOf(curUrl), exceptions)) v.evaluateJavascript(HIDE_ADS_JS, null)
-                            }
-                            override fun onPageFinished(v: WebView, u: String?) {
-                                val free = noBlock(hostOf(curUrl), exceptions)
-                                if (adblock && !free) v.evaluateJavascript(HIDE_ADS_JS, null)
-                                if (cookies && !free) v.evaluateJavascript(HIDE_COOKIES_JS, null)
-                                if (darkWeb) v.evaluateJavascript(DARK_JS, null)
-                                canBack = v.canGoBack(); canFwd = v.canGoForward()
-                            }
-                            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
-                                val sc = r.url.scheme
-                                if (sc != "http" && sc != "https") return true
-                                // Weiterleitungen und Klicks auf Werbe-Hosts abfangen
-                                if (adblock && !noBlock(hostOf(curUrl), exceptions) && AdList.isAd(r.url.host)) { blocked++; return true }
-                                return false
-                            }
-                        }
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(v: WebView, p: Int) { progress = p }
-                            // Neue Fenster: Werbe-Popups verwerfen, echte Links im selben Fenster oeffnen
-                            override fun onCreateWindow(v: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
-                                val tmp = WebView(v.context)
-                                tmp.webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(t: WebView, r: WebResourceRequest): Boolean {
-                                        val web = r.url.scheme == "http" || r.url.scheme == "https"
-                                        val ad = adblock && !noBlock(hostOf(curUrl), exceptions) && AdList.isAd(r.url.host)
-                                        if (ad) blocked++
-                                        else if (web && (isUserGesture || !adblock)) v.loadUrl(r.url.toString())
-                                        android.os.Handler(android.os.Looper.getMainLooper()).post { t.destroy() }
-                                        return true
-                                    }
-                                }
-                                (resultMsg.obj as WebView.WebViewTransport).webView = tmp
-                                resultMsg.sendToTarget()
-                                return true
-                            }
-                        }
-                        setDownloadListener { url, ua, cd, mime, _ -> startDownload(url, ua, cd, mime, this.url) }
-                        loadUrl(STORES[0].second)
-                        web = this
-                    }
-                }
-            )
-            dl?.let { (name, done, total) ->
-                Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(stringResource(R.string.store_downloading, name), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyMedium)
-                        if (total > 0) LinearProgressIndicator(progress = { (done.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                        else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        Text(if (total > 0) "${formatSize(done)} / ${formatSize(total)}" else formatSize(done),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Laedt die Datei direkt in den gewaehlten Ordner. Gibt den gespeicherten Dateinamen zurueck, bei Fehler null.
-fun downloadToFolder(
-    ctx: Context, tree: Uri, wanted: String, url: String, ua: String, referer: String?,
-    onProgress: (Long, Long) -> Unit
-): String? {
-    val dir = DocumentFile.fromTreeUri(ctx, tree) ?: return null
-    var created: DocumentFile? = null
-    return try {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15000; readTimeout = 30000; instanceFollowRedirects = true
-            setRequestProperty("User-Agent", ua)
-            CookieManager.getInstance().getCookie(url)?.let { setRequestProperty("Cookie", it) }
-            if (referer != null) setRequestProperty("Referer", referer)
-        }
-        if (conn.responseCode !in 200..299) { conn.disconnect(); return null }
-        val total = conn.contentLengthLong
-        // Freien Namen suchen: name.ext, name (1).ext, ...
-        val base = wanted.substringBeforeLast('.', wanted)
-        val ext = if (wanted.contains('.')) "." + wanted.substringAfterLast('.') else ""
-        var name = wanted
-        var n = 1
-        while (dir.findFile(name) != null) { name = "$base ($n)$ext"; n++ }
-        val f = dir.createFile("application/octet-stream", name) ?: run { conn.disconnect(); return null }
-        created = f
-        var done = 0L
-        var lastReport = 0L
-        conn.inputStream.use { input ->
-            ctx.contentResolver.openOutputStream(f.uri)!!.use { out ->
-                val buf = ByteArray(64 * 1024)
-                while (true) {
-                    val r = input.read(buf)
-                    if (r < 0) break
-                    out.write(buf, 0, r)
-                    done += r
-                    if (done - lastReport >= 256 * 1024) { lastReport = done; onProgress(done, total) }
-                }
-            }
-        }
-        conn.disconnect()
-        // Manche Provider haengen ".bin" an unbekannte Endungen an -> zurueckbenennen
-        if (f.name != name && f.name?.endsWith(".bin") == true && !name.endsWith(".bin")) {
-            try { f.renameTo(name) } catch (_: Exception) {}
-        }
-        f.name ?: name
-    } catch (_: Exception) {
-        try { created?.delete() } catch (_: Exception) {}
-        null
-    }
-}
-
 @Composable
 fun SettingsScreen(s: Settings, folder: String, summary: String, onBack: () -> Unit, onPick: () -> Unit, onForget: () -> Unit) {
     Scaffold(
@@ -1177,7 +659,6 @@ fun SettingsScreen(s: Settings, folder: String, summary: String, onBack: () -> U
             SectionTitle(stringResource(R.string.display))
             SettingSwitch(stringResource(R.string.summary), stringResource(R.string.summary_sub), s.showSummary) { s.showSummary = it; s.save() }
             Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            SettingSwitch(stringResource(R.string.store_button), stringResource(R.string.store_button_sub), s.showStoreButton) { s.showStoreButton = it; s.save() }
             SettingSwitch(stringResource(R.string.previews), stringResource(R.string.previews_sub), s.previews) { s.previews = it; s.save() }
             SettingSwitch(stringResource(R.string.group), stringResource(R.string.group_sub), s.grouped) { s.grouped = it; s.save() }
             Text(stringResource(R.string.sort), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp))
