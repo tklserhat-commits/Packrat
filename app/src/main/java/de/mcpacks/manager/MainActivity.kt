@@ -847,6 +847,21 @@ fun SettingsScreen(s: Settings, folder: String, summary: String, onBack: () -> U
 
             SectionTitle(stringResource(R.string.about))
             Text(stringResource(R.string.app_name) + " 1.0", style = MaterialTheme.typography.bodyLarge)
+            val shareCtx = LocalContext.current
+            val shareScope = rememberCoroutineScope()
+            OutlinedButton(onClick = {
+                shareScope.launch {
+                    val intent = withContext(Dispatchers.IO) {
+                        try { buildShareIntent(shareCtx, emptyList(), false, true) } catch (_: Exception) { null }
+                    }
+                    if (intent != null) {
+                        shareCtx.startActivity(Intent.createChooser(intent, shareCtx.getString(R.string.share))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } else {
+                        Toast.makeText(shareCtx, R.string.share_failed, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }) { Text(stringResource(R.string.share_app)) }
             Text(
                 stringResource(R.string.about_text),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1472,7 +1487,7 @@ fun buildShareIntent(ctx: Context, packs: List<Pack>, asZip: Boolean, withApk: B
     val files = ArrayList<File>()
     val out: File
     if (asZip) {
-        out = File(dir, if (packs.size == 1 && !withApk) packs[0].file.substringBeforeLast('.') + ".zip" else "Packrat.zip")
+        out = File(dir, if (packs.size == 1 && !withApk) packs[0].file.substringBeforeLast('.') + ".zip" else ctx.getString(R.string.app_name) + ".zip")
         ZipOutputStream(out.outputStream().buffered()).use { zos ->
             zos.setLevel(0) // Packs sind schon gepackt
             for (p in packs) {
@@ -1506,7 +1521,7 @@ fun buildShareIntent(ctx: Context, packs: List<Pack>, asZip: Boolean, withApk: B
     } else {
         Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
     }
-    intent.type = if (asZip) "application/zip" else if (withApk) "*/*" else "application/octet-stream"
+    intent.type = if (asZip) "application/zip" else if (withApk) (if (packs.isEmpty()) "application/vnd.android.package-archive" else "*/*") else "application/octet-stream"
     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     return intent
 }

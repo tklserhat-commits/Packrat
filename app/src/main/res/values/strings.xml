@@ -92,4 +92,5 @@
     <string name="share_apk_sub">So the recipient can install the app too.</string>
     <string name="group_hide">Hide from “All”</string>
     <string name="group_hide_sub">Only visible via this group’s chip. Search still finds them.</string>
+    <string name="share_app">Share app (APK)</string>
 </resources>
