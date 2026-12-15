@@ -87,4 +87,6 @@
     <string name="group_manage">Gruppe verwalten</string>
     <string name="group_name">Name</string>
     <string name="group_dissolve">Gruppe auflösen</string>
+    <string name="share_apk">Layers-App (APK) mitschicken</string>
+    <string name="share_apk_sub">Damit der Empfänger die App direkt installieren kann.</string>
 </resources>

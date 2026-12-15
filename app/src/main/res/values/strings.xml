@@ -88,4 +88,6 @@
     <string name="group_manage">Manage group</string>
     <string name="group_name">Name</string>
     <string name="group_dissolve">Dissolve group</string>
+    <string name="share_apk">Include Layers app (APK)</string>
+    <string name="share_apk_sub">So the recipient can install the app too.</string>
 </resources>
