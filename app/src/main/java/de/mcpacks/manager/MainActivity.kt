@@ -90,18 +90,22 @@ data class Pack(
 )
 
 // Eigene Gruppen: nur in der App gespeichert, die Dateien selbst bleiben, wo sie sind.
-class Groups(val names: List<String>, val map: Map<String, String>)
+class Groups(val names: List<String>, val map: Map<String, String>, val hidden: Set<String> = emptySet())
 
 fun loadGroups(prefs: SharedPreferences): Groups = try {
     val a = JSONArray(prefs.getString("groups", "[]"))
     val o = JSONObject(prefs.getString("groupMap", "{}"))
-    Groups(List(a.length()) { a.getString(it) }, o.keys().asSequence().associateWith { o.getString(it) })
+    val h = JSONArray(prefs.getString("groupsHidden", "[]"))
+    Groups(List(a.length()) { a.getString(it) }, o.keys().asSequence().associateWith { o.getString(it) },
+        List(h.length()) { h.getString(it) }.toSet())
 } catch (_: Exception) { Groups(emptyList(), emptyMap()) }
 
 fun saveGroups(prefs: SharedPreferences, g: Groups) {
     val a = JSONArray(); g.names.forEach { a.put(it) }
     val o = JSONObject(); g.map.forEach { (k, v) -> o.put(k, v) }
-    prefs.edit().putString("groups", a.toString()).putString("groupMap", o.toString()).apply()
+    val h = JSONArray(); g.hidden.forEach { h.put(it) }
+    prefs.edit().putString("groups", a.toString()).putString("groupMap", o.toString())
+        .putString("groupsHidden", h.toString()).apply()
 }
 
 fun formatSize(b: Long): String = when {
@@ -209,7 +213,8 @@ fun App(s: Settings) {
     var manageText by remember { mutableStateOf("") }
     fun setGroups(g: Groups) {
         val used = g.map.values.toSet()
-        val clean = Groups(g.names.filter { it in used }, g.map)
+        val names = g.names.filter { it in used }
+        val clean = Groups(names, g.map, g.hidden.filter { it in names }.toSet())
         grp = clean; saveGroups(prefs, clean)
     }
     fun moveTo(list: List<Pack>, name: String?) {
@@ -220,7 +225,7 @@ fun App(s: Settings) {
             list.forEach { m[it.file] = name }
             if (name !in names) names = names + name
         }
-        setGroups(Groups(names, m))
+        setGroups(Groups(names, m, grp.hidden))
     }
     fun groupOf(p: Pack): String? = grp.map[p.file]?.takeIf { it in grp.names }
     var treeUri by remember { mutableStateOf(prefs.getString("tree", null)) }
@@ -355,7 +360,11 @@ fun App(s: Settings) {
         return if (gi >= 0) gi else grp.names.size + (if (s.grouped) KINDS.indexOf(p.kind) else 0)
     }
     fun section(p: Pack): String = groupOf(p)?.let { "g:$it" } ?: if (s.grouped) "k:${p.kind}" else ""
-    val shown = packs
+    fun isHidden(p: Pack): Boolean = groupOf(p)?.let { it in grp.hidden } == true
+    // Ausgeblendete Gruppen: nur ueber ihren Chip (oder die Suche) sichtbar
+    val vis = packs.filter { !isHidden(it) }
+    val pool = if ((f == null || !f.startsWith("g:")) && query.isBlank()) vis else packs
+    val shown = pool
         .filter { (f == null || (if (f.startsWith("g:")) groupOf(it) == f.substring(2) else it.kind == f)) &&
                 (query.isBlank() || it.name.contains(query, true) || it.file.contains(query, true)) }
         .sortedWith(compareBy<Pack> { rank(it) }.then(cmp))
@@ -487,8 +496,18 @@ fun App(s: Settings) {
                         value = manageText, onValueChange = { manageText = it.take(40) }, singleLine = true,
                         label = { Text(stringResource(R.string.group_name)) }, modifier = Modifier.fillMaxWidth()
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.group_hide))
+                            Text(stringResource(R.string.group_hide_sub), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = g in grp.hidden, onCheckedChange = {
+                            setGroups(Groups(grp.names, grp.map, if (it) grp.hidden + g else grp.hidden - g))
+                        })
+                    }
                     TextButton(onClick = {
-                        setGroups(Groups(grp.names.filter { it != g }, grp.map.filterValues { it != g }))
+                        setGroups(Groups(grp.names.filter { it != g }, grp.map.filterValues { it != g }, grp.hidden - g))
                         if (filter == "g:$g") filter = null
                         manage = null
                     }) { Text(stringResource(R.string.group_dissolve), color = MaterialTheme.colorScheme.error) }
@@ -499,7 +518,8 @@ fun App(s: Settings) {
                     val n = manageText.trim()
                     val target = grp.names.firstOrNull { it.equals(n, true) && it != g } ?: n
                     setGroups(Groups(grp.names.map { if (it == g) target else it }.distinct(),
-                        grp.map.mapValues { if (it.value == g) target else it.value }))
+                        grp.map.mapValues { if (it.value == g) target else it.value },
+                        grp.hidden.map { if (it == g) target else it }.toSet()))
                     if (filter == "g:$g") filter = "g:$target"
                     manage = null
                 }) { Text(stringResource(R.string.save)) }
@@ -654,23 +674,23 @@ fun App(s: Settings) {
                         shape = RoundedCornerShape(28.dp),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                     )
-                    val present = KINDS.filter { k -> packs.any { it.kind == k } }
+                    val present = KINDS.filter { k -> vis.any { it.kind == k } }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        item { FilterChip(filter == null, { filter = null }, { Text(stringResource(R.string.all_n, packs.size)) }) }
+                        item { FilterChip(filter == null, { filter = null }, { Text(stringResource(R.string.all_n, vis.size)) }) }
                         items(grp.names.filter { g -> packs.any { groupOf(it) == g } }) { g ->
                             FilterChip(filter == "g:$g", { filter = if (filter == "g:$g") null else "g:$g" },
                                 { Text("$g (${packs.count { groupOf(it) == g }})") })
                         }
                         items(present) { k ->
                             FilterChip(filter == k, { filter = if (filter == k) null else k },
-                                { Text("${emoji(k)} ${stringResource(kindRes(k))} (${packs.count { it.kind == k }})") })
+                                { Text("${emoji(k)} ${stringResource(kindRes(k))} (${vis.count { it.kind == k }})") })
                         }
                     }
-                    val sum = stringResource(R.string.total_size, packs.size, formatSize(packs.sumOf { it.size })) +
-                        if (shown.size != packs.size)
+                    val sum = stringResource(R.string.total_size, vis.size, formatSize(vis.sumOf { it.size })) +
+                        if (shown.size != vis.size)
                             " · " + stringResource(R.string.total_shown, shown.size, formatSize(shown.sumOf { it.size }))
                         else ""
                     if (s.showSummary) Text(sum, style = MaterialTheme.typography.bodySmall,

@@ -89,4 +89,6 @@
     <string name="group_dissolve">Gruppe auflösen</string>
     <string name="share_apk">Layers-App (APK) mitschicken</string>
     <string name="share_apk_sub">Damit der Empfänger die App direkt installieren kann.</string>
+    <string name="group_hide">Aus „Alle“ ausblenden</string>
+    <string name="group_hide_sub">Nur über den Chip dieser Gruppe sichtbar. Die Suche findet die Mods weiterhin.</string>
 </resources>
