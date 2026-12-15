@@ -79,4 +79,12 @@
     <string name="share_zip">In ZIP packen</string>
     <string name="share_zip_sub">Eine ZIP statt einzelner Dateien. Hilft, wenn Apps .mcpack-Dateien ablehnen.</string>
     <string name="share_failed">Dateien konnten nicht zum Teilen vorbereitet werden</string>
+    <string name="move">Verschieben</string>
+    <string name="move_title">Verschieben nach</string>
+    <string name="move_none">Aus Gruppe entfernen</string>
+    <string name="move_new">Neue Gruppe</string>
+    <string name="move_create">Erstellen</string>
+    <string name="group_manage">Gruppe verwalten</string>
+    <string name="group_name">Name</string>
+    <string name="group_dissolve">Gruppe auflösen</string>
 </resources>

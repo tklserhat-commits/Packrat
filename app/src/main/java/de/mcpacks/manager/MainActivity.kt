@@ -89,6 +89,21 @@ data class Pack(
     val version: String, val size: Long, val icon: Bitmap?, val modified: Long = 0
 )
 
+// Eigene Gruppen: nur in der App gespeichert, die Dateien selbst bleiben, wo sie sind.
+class Groups(val names: List<String>, val map: Map<String, String>)
+
+fun loadGroups(prefs: SharedPreferences): Groups = try {
+    val a = JSONArray(prefs.getString("groups", "[]"))
+    val o = JSONObject(prefs.getString("groupMap", "{}"))
+    Groups(List(a.length()) { a.getString(it) }, o.keys().asSequence().associateWith { o.getString(it) })
+} catch (_: Exception) { Groups(emptyList(), emptyMap()) }
+
+fun saveGroups(prefs: SharedPreferences, g: Groups) {
+    val a = JSONArray(); g.names.forEach { a.put(it) }
+    val o = JSONObject(); g.map.forEach { (k, v) -> o.put(k, v) }
+    prefs.edit().putString("groups", a.toString()).putString("groupMap", o.toString()).apply()
+}
+
 fun formatSize(b: Long): String = when {
     b >= 1_073_741_824L -> String.format(Locale.getDefault(), "%.2f GB", b / 1_073_741_824.0)
     b >= 1_048_576L -> String.format(Locale.getDefault(), "%.1f MB", b / 1_048_576.0)
@@ -187,6 +202,26 @@ fun App(s: Settings) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var grp by remember { mutableStateOf(loadGroups(prefs)) }
+    var moveList by remember { mutableStateOf<List<Pack>?>(null) }
+    var manage by remember { mutableStateOf<String?>(null) }
+    var manageText by remember { mutableStateOf("") }
+    fun setGroups(g: Groups) {
+        val used = g.map.values.toSet()
+        val clean = Groups(g.names.filter { it in used }, g.map)
+        grp = clean; saveGroups(prefs, clean)
+    }
+    fun moveTo(list: List<Pack>, name: String?) {
+        val m = grp.map.toMutableMap()
+        list.forEach { m.remove(it.file) }
+        var names = grp.names
+        if (name != null) {
+            list.forEach { m[it.file] = name }
+            if (name !in names) names = names + name
+        }
+        setGroups(Groups(names, m))
+    }
+    fun groupOf(p: Pack): String? = grp.map[p.file]?.takeIf { it in grp.names }
     var treeUri by remember { mutableStateOf(prefs.getString("tree", null)) }
 
     var fileUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
@@ -312,12 +347,17 @@ fun App(s: Settings) {
         2 -> compareByDescending<Pack> { it.modified }
         else -> compareBy<Pack> { it.name.lowercase() }
     }
+    val f = filter
+    // Reihenfolge: eigene Gruppen zuerst, danach der Rest (nach Typ, wenn aktiviert)
+    fun rank(p: Pack): Int {
+        val gi = groupOf(p)?.let { grp.names.indexOf(it) } ?: -1
+        return if (gi >= 0) gi else grp.names.size + (if (s.grouped) KINDS.indexOf(p.kind) else 0)
+    }
+    fun section(p: Pack): String = groupOf(p)?.let { "g:$it" } ?: if (s.grouped) "k:${p.kind}" else ""
     val shown = packs
-        .filter { (filter == null || it.kind == filter) &&
+        .filter { (f == null || (if (f.startsWith("g:")) groupOf(it) == f.substring(2) else it.kind == f)) &&
                 (query.isBlank() || it.name.contains(query, true) || it.file.contains(query, true)) }
-        .let { l ->
-            if (s.grouped) l.sortedWith(compareBy<Pack> { KINDS.indexOf(it.kind) }.then(cmp)) else l.sortedWith(cmp)
-        }
+        .sortedWith(compareBy<Pack> { rank(it) }.then(cmp))
 
     val chosen = shown.filter { it.uri in selected }
     fun toggle(uri: Uri) { selected = if (uri in selected) selected - uri else selected + uri }
@@ -397,6 +437,73 @@ fun App(s: Settings) {
                 }) { Text(stringResource(R.string.save)) }
             },
             dismissButton = { TextButton(onClick = { editing = null }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+
+    moveList?.let { list ->
+        var newName by remember(list) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { moveList = null },
+            title = { Text(stringResource(R.string.move_title)) },
+            text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                    grp.names.forEach { g ->
+                        Text(g, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().clickable { moveTo(list, g); moveList = null; selected = emptySet() }
+                                .padding(vertical = 12.dp))
+                    }
+                    if (list.any { groupOf(it) != null }) {
+                        Text(stringResource(R.string.move_none), style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().clickable { moveTo(list, null); moveList = null; selected = emptySet() }
+                                .padding(vertical = 12.dp))
+                    }
+                    OutlinedTextField(
+                        value = newName, onValueChange = { newName = it.take(40) }, singleLine = true,
+                        label = { Text(stringResource(R.string.move_new)) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = newName.isNotBlank(), onClick = {
+                    val n = newName.trim()
+                    moveTo(list, grp.names.firstOrNull { it.equals(n, true) } ?: n)
+                    moveList = null; selected = emptySet()
+                }) { Text(stringResource(R.string.move_create)) }
+            },
+            dismissButton = { TextButton(onClick = { moveList = null }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+
+    manage?.let { g ->
+        AlertDialog(
+            onDismissRequest = { manage = null },
+            title = { Text(stringResource(R.string.group_manage)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = manageText, onValueChange = { manageText = it.take(40) }, singleLine = true,
+                        label = { Text(stringResource(R.string.group_name)) }, modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(onClick = {
+                        setGroups(Groups(grp.names.filter { it != g }, grp.map.filterValues { it != g }))
+                        if (filter == "g:$g") filter = null
+                        manage = null
+                    }) { Text(stringResource(R.string.group_dissolve), color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = manageText.isNotBlank(), onClick = {
+                    val n = manageText.trim()
+                    val target = grp.names.firstOrNull { it.equals(n, true) && it != g } ?: n
+                    setGroups(Groups(grp.names.map { if (it == g) target else it }.distinct(),
+                        grp.map.mapValues { if (it.value == g) target else it.value }))
+                    if (filter == "g:$g") filter = "g:$target"
+                    manage = null
+                }) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = { TextButton(onClick = { manage = null }) { Text(stringResource(R.string.cancel)) } }
         )
     }
 
@@ -500,10 +607,20 @@ fun App(s: Settings) {
                     },
                     navigationIcon = { TextButton(onClick = { selected = emptySet() }) { Text("✕", fontSize = 20.sp) } },
                     actions = {
-                        TextButton(onClick = { selected = shown.map { it.uri }.toSet() }) { Text(stringResource(R.string.select_all)) }
-                        TextButton(onClick = { shareList = chosen }) { Text(stringResource(R.string.share)) }
                         TextButton(onClick = { startQueue(chosen) }) { Text(stringResource(R.string.install_short)) }
                         TextButton(onClick = { confirmSelected = true }) { Text("🗑️", fontSize = 20.sp) }
+                        var menu by remember { mutableStateOf(false) }
+                        Box {
+                            TextButton(onClick = { menu = true }) { Text("⋮", fontSize = 22.sp) }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text(stringResource(R.string.select_all)) },
+                                    onClick = { menu = false; selected = shown.map { it.uri }.toSet() })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.move)) },
+                                    onClick = { menu = false; moveList = chosen })
+                                DropdownMenuItem(text = { Text(stringResource(R.string.share)) },
+                                    onClick = { menu = false; shareList = chosen })
+                            }
+                        }
                     }
                 ) else TopAppBar(
                     title = { Text(stringResource(R.string.app_name), fontWeight = FontWeight.Bold) },
@@ -529,6 +646,10 @@ fun App(s: Settings) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         item { FilterChip(filter == null, { filter = null }, { Text(stringResource(R.string.all_n, packs.size)) }) }
+                        items(grp.names.filter { g -> packs.any { groupOf(it) == g } }) { g ->
+                            FilterChip(filter == "g:$g", { filter = if (filter == "g:$g") null else "g:$g" },
+                                { Text("$g (${packs.count { groupOf(it) == g }})") })
+                        }
                         items(present) { k ->
                             FilterChip(filter == k, { filter = if (filter == k) null else k },
                                 { Text("${emoji(k)} ${stringResource(kindRes(k))} (${packs.count { it.kind == k }})") })
@@ -573,13 +694,21 @@ fun App(s: Settings) {
                     ) {
                         var last = ""
                         shown.forEach { p ->
-                            if (s.grouped && filter == null && p.kind != last) {
-                                last = p.kind
-                                val k = p.kind
-                                item(key = "h$k") {
-                                    Text("${emoji(k)}  ${stringResource(kindRes(k))}", style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(top = 8.dp))
+                            val sec = section(p)
+                            if (filter == null && sec != "" && sec != last) {
+                                last = sec
+                                item(key = "h$sec") {
+                                    if (sec.startsWith("g:")) {
+                                        val gname = sec.substring(2)
+                                        Text("$gname  (${shown.count { groupOf(it) == gname }})", style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(top = 8.dp).clickable { manage = gname; manageText = gname })
+                                    } else {
+                                        val k = p.kind
+                                        Text("${emoji(k)}  ${stringResource(kindRes(k))}", style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(top = 8.dp))
+                                    }
                                 }
                             }
                             item(key = p.uri.toString()) {

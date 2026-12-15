@@ -80,4 +80,12 @@
     <string name="share_zip">Pack into ZIP</string>
     <string name="share_zip_sub">One ZIP instead of single files. Helps when apps refuse .mcpack files.</string>
     <string name="share_failed">Couldn’t prepare the files for sharing</string>
+    <string name="move">Move</string>
+    <string name="move_title">Move to</string>
+    <string name="move_none">Remove from group</string>
+    <string name="move_new">New group</string>
+    <string name="move_create">Create</string>
+    <string name="group_manage">Manage group</string>
+    <string name="group_name">Name</string>
+    <string name="group_dissolve">Dissolve group</string>
 </resources>
