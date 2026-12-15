@@ -695,7 +695,7 @@ fun App(s: Settings) {
                         var last = ""
                         shown.forEach { p ->
                             val sec = section(p)
-                            if (filter == null && sec != "" && sec != last) {
+                            if ((f == null || (f.startsWith("g:") && sec.startsWith("g:"))) && sec != "" && sec != last) {
                                 last = sec
                                 item(key = "h$sec") {
                                     if (sec.startsWith("g:")) {
